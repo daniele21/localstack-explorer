@@ -13,7 +13,7 @@ export function extractContext(value:unknown):ContextField[]{
   if(!v||typeof v!=="object"||Array.isArray(v)||depth>4||visited++>200||out.length>=24)return;
   for(const [k,x] of Object.entries(v)){
    if(out.length>=24)break;
-   const field=names[k.toLowerCase().replace(/[-_]/g,"")];const p=path?path+"."+k:k;
+   const normalized=k.toLowerCase().replace(/[-_]/g,"");const field=Object.hasOwn(names,normalized)?names[normalized]:undefined;const p=path?path+"."+k:k;
    if(field&&(typeof x==="string"||typeof x==="number")&&String(x).length<=512&&String(x).trim()){
     out.push({label:field[0],value:String(x),kind:field[1],path:p});
    }else if(typeof x==="string"&&x.startsWith("s3://")&&x.length<=2048){out.push({label:"S3 reference",value:x,kind:"s3",path:p});}

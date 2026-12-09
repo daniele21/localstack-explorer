@@ -44,6 +44,7 @@ export function createApp(config: Config, clients = createClients(config)) {
     await pipeline(object.stream, res);
   });
   api.get("/sqs/queues", async (req, res) => { res.json(await clients.queues(param(req,"token",false))); });
+  api.get("/sqs/queue", async (req,res)=>{res.json(await clients.queue(param(req,"name")!));});
   api.get("/sqs/messages", async (req, res) => { res.json(await clients.messages(param(req,"name")!)); });
   api.use((_req, res) => { res.status(404).json({ error: "Unknown API route" }); });
   app.use("/api", api);

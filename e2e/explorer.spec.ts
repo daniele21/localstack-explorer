@@ -2,16 +2,16 @@ import { test, expect } from "@playwright/test";
 test.beforeEach(async({page})=>{
   await page.route("**/api/**",async route=>{
     const url=new URL(route.request().url()); const p=url.pathname;
-    const object={key:"runs/example.json",size:13,modified:"2026-01-01"};
+    const object={key:"runs/example.json",size:13,modified:"2026-01-01T10:00:00Z"};
     const responses:Record<string,unknown>={
       "/api/health":{endpoint:"http://127.0.0.1:4566",region:"us-east-1",health:{version:"4.10.0",edition:"community",services:{s3:"running",sqs:"running",lambda:"disabled"}}},
       "/api/s3/buckets":[{name:"test-bucket"}],
       "/api/s3/objects":url.searchParams.get("prefix")?{folders:[],objects:[object]}:{folders:["runs/"],objects:[]},
-      "/api/s3/scan":{count:1,bytes:13,matches:url.searchParams.get("search")?[object]:[]},
-      "/api/s3/preview":{text:'{"hello":"x"}',size:13,binary:false,truncated:false},
+      "/api/s3/scan":{count:1,bytes:13,oldest:"2026-01-01T10:00:00Z",newest:"2026-01-01T10:00:00Z",matches:url.searchParams.get("search")?[object]:[]},
+      "/api/s3/preview":{text:'{"hello":"x","runId":"run-123","jobTitle":"Data Scientist"}',modified:"2026-01-01T10:00:00Z",size:13,binary:false,truncated:false},
       "/api/s3/versions":{versions:[{id:"v1",latest:true}],deleteMarkers:[]},
       "/api/sqs/queues":{queues:[{name:"jobs-dlq",url:"http://127.0.0.1:4566/000000000000/jobs-dlq",attributes:{ApproximateNumberOfMessages:"1",ApproximateNumberOfMessagesNotVisible:"0",ApproximateNumberOfMessagesDelayed:"0"}}]},
-      "/api/sqs/messages":{total:1,messages:[{MessageId:"m1",Body:'{"job":"test"}'}]}
+      "/api/sqs/messages":{total:1,messages:[{MessageId:"m1",Body:'{"job":"test","runId":"run-123","s3Uri":"s3://test-bucket/runs/example.json"}',Attributes:{SentTimestamp:"1767261600000",ApproximateReceiveCount:"0"}}]}
     };
     if(p==="/api/s3/download")return route.fulfill({body:'{"hello":"x"}',headers:{"content-disposition":"attachment; filename=example.json","content-type":"application/octet-stream"}});
     if(!(p in responses))return route.fulfill({status:404,json:{error:"Unknown route"}});
@@ -86,4 +86,20 @@ test("local brand assets and responsive sidebar",async({page})=>{
   await expect(page.getByRole("button",{name:"Health",exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({path:"test-results/brand-mobile.png"});
+});
+
+test("resource context, timestamps and direct navigation",async({page})=>{
+  await page.goto("/#tab=sqs&queue=jobs-dlq");
+  await page.getByRole("button",{name:"Inspect messages"}).click();
+  await page.getByText("m1",{exact:true}).click();
+  await expect(page.getByText("Sent to SQS",{exact:true})).toBeVisible();
+  await expect(page.getByRole("link",{name:"run-123",exact:true})).toBeVisible();
+  await page.getByRole("link",{name:"s3://test-bucket/runs/example.json",exact:true}).click();
+  await expect(page.getByText("Data Scientist",{exact:true})).toBeVisible();
+  await expect(page.getByText("Last modified (S3)",{exact:true}).first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Data Scientist",{exact:true})).toBeVisible();
+  await page.getByRole("link",{name:"run-123",exact:true}).click();
+  await expect(page.getByText("Scan complete",{exact:true})).toBeVisible();
+  await expect(page.getByText("Newest object modification",{exact:true})).toBeVisible();
 });
