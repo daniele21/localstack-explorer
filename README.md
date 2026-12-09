@@ -209,3 +209,7 @@ See the [brand guidelines and SVG assets](public/brand/README.md).
 ## Feedback
 
 For a bug or feature suggestion, open a [GitHub issue](https://github.com/daniele21/localstack-explorer/issues). Include the Explorer version, LocalStack version, relevant error text and reproduction steps. Remove credentials, customer data, job payloads and private artifact paths before sharing logs.
+
+## Context and local links
+
+The object and message inspectors highlight explicit identifiers, timestamps and business labels found in stored JSON (when present). These are source fields, not guessed relationships. S3 object and SQS queue links can be copied locally; explicit `s3://` references open the corresponding object. In an S3 bucket, identifier links launch a path search. Dates distinguish S3 last modification, queue creation/modification, and message send/first receive timestamps. Prefixes are not real S3 folders and have no native creation date. Dates use the browser's local timezone; missing values are labelled. The application does not infer a job's completion time or fetch application database records.

@@ -3,8 +3,8 @@ import { api, sizeLabel, dateLabel } from "./api";
 type Item={key:string;size:number;modified?:string};
 type ScanPage={count:number;bytes:number;matches:Item[];next?:string};
 type Result={count:number;bytes:number;totalMatches:number;matches:Item[];pages:number;status:"running"|"complete"|"stopped"|"error";error?:string;scope:string;query:string};
-export function BucketScan({bucket,prefix,onOpen}:{bucket:string;prefix:string;onOpen:(key:string)=>void}) {
-  const [query,setQuery]=useState("");
+export function BucketScan({bucket,prefix,onOpen,initialSearch=""}:{bucket:string;prefix:string;onOpen:(key:string)=>void;initialSearch?:string}) {
+  const [query,setQuery]=useState(initialSearch);
   const [scope,setScope]=useState("bucket");
   const [result,setResult]=useState<Result>();
   const controller=useRef<AbortController|null>(null);
@@ -32,6 +32,7 @@ export function BucketScan({bucket,prefix,onOpen}:{bucket:string;prefix:string;o
       if(controller.current===c&&!c.signal.aborted)setResult({...r,status:"error",error:e instanceof Error?e.message:String(e)});
     }
   }
+  useEffect(()=>{if(initialSearch)void start(initialSearch)},[]);
   function stop(){controller.current?.abort();setResult(r=>r?{...r,status:"stopped"}:r);}
   return <section className="scan"><form className="toolbar wrap" onSubmit={e=>{e.preventDefault();if(query.trim())void start(query.trim());}}>
     <input aria-label="Search full bucket" placeholder="Search artifact path…" value={query} onChange={e=>setQuery(e.target.value)}/>

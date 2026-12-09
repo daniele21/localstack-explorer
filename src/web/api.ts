@@ -18,4 +18,9 @@ export function pretty(value: unknown): string {
 export function sizeLabel(n: number) {
   return n < 1024 ? n + " B" : n < 1048576 ? (n/1024).toFixed(1) + " KB" : (n/1048576).toFixed(1) + " MB";
 }
-export function dateLabel(s?: string) { return s ? new Date(s).toLocaleString() : "—"; }
+export function dateLabel(s?: string) {
+  if(!s)return "Not available";
+  const d=new Date(s);
+  if(Number.isNaN(d.getTime()))return s;
+  return new Intl.DateTimeFormat("en-GB",{year:"numeric",month:"short",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23",timeZoneName:"short"}).format(d);
+}
