@@ -3,63 +3,209 @@
     <source media="(prefers-color-scheme: dark)" srcset="public/brand/logo-dark.svg">
     <img alt="LocalStack Explorer" src="public/brand/logo-light.svg" width="352">
   </picture>
+
   <h1>LocalStack Explorer</h1>
   <p><strong>Explore your local AWS resources.</strong></p>
-  <p>Local-first · Read-only · No account required</p>
-  <p><a href="https://github.com/daniele21/localstack-explorer/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/daniele21/localstack-explorer/actions/workflows/ci.yml/badge.svg"></a></p>
+  <p>A minimal, local-first, read-only browser for LocalStack S3 and SQS.</p>
+  <p>
+    <a href="https://github.com/daniele21/localstack-explorer/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/daniele21/localstack-explorer/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+    <img alt="LocalStack 4.10 tested" src="https://img.shields.io/badge/LocalStack-4.10_tested-2563EB">
+    <img alt="Node.js 22.12+" src="https://img.shields.io/badge/Node.js-22.12%2B-0B1E3B">
+  </p>
+  <p><a href="#quick-start">Quick start</a> · <a href="#features">Features</a> · <a href="#configuration">Configuration</a> · <a href="#development">Development</a></p>
 </div>
 
-A minimal read-only local dashboard for LocalStack S3 and SQS. Runs independently of your app and Docker engine. No account, external service, Docker socket or database.
+## Why LocalStack Explorer?
 
-An independent community project, not affiliated with LocalStack or AWS.
+When developing against LocalStack, inspecting stored artifacts and debugging asynchronous jobs should not require a separate cloud account or a full AWS management console.
+
+LocalStack Explorer connects to your **existing local emulator** and provides a focused interface for object storage, message queues and service health. It is designed for everyday debugging: find a JSON artifact, inspect a job payload, check queue depth or download a previous object version.
+
+- **Local-first:** no hosted backend, telemetry, account or Explorer-specific license service.
+- **Read-only:** inspect resources without uploading, deleting, purging or consuming messages.
+- **Independent:** no changes to your application's code, Docker Compose file or LocalStack container.
+- **Minimal:** one local web server, no database, no Docker socket access.
+
+The Explorer is an independent project. It is not affiliated with or endorsed by LocalStack or AWS, and does not change the licensing requirements of your LocalStack installation.
 
 ## Quick start
 
-Requirements: Node.js 22.12+ and pnpm. Start your existing LocalStack first (e.g. Colima with port 4566 published).
+### Prerequisites
+
+- Node.js **22.12 or newer** and pnpm **10.20.0** (the version pinned in `package.json`).
+- An existing LocalStack instance exposing its HTTP endpoint on your machine, with S3 and/or SQS enabled. LocalStack Community 4.10 is covered by the integration tests.
+- Docker, Colima or another compatible runtime may host LocalStack. Explorer itself does not need Docker.
+
+Check your emulator first:
 
 ```bash
-curl -sS http://127.0.0.1:4566/_localstack/health
+curl -fsS http://127.0.0.1:4566/_localstack/health
+```
+
+Clone and launch:
+
+```bash
+git clone https://github.com/daniele21/localstack-explorer.git
+cd localstack-explorer
+bash scripts/start.sh
+```
+
+Open **[http://127.0.0.1:8787](http://127.0.0.1:8787)**.
+
+The launcher installs dependencies from the committed lockfile, builds the frontend and starts the server. It does not create, restart or reconfigure LocalStack. Stop Explorer with `Ctrl+C`; your emulator continues running.
+
+For development with live reload:
+
+```bash
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Alternatively run `bash scripts/start.sh` to install, build and launch. Open http://127.0.0.1:8787. For a production build: `pnpm build && pnpm start`.
+## Features
+
+### S3 Explorer
+
+| Capability | Description |
+| --- | --- |
+| Bucket browser | List buckets and navigate object prefixes as folders. |
+| Search | Filter the current page or recursively search object paths across a bucket or folder. |
+| Storage summary | Calculate current object count and total bytes, with progress and cancellation. |
+| Object inspector | See size, modification time, content type, ETag and metadata. |
+| JSON viewer | Formatted text, expandable tree, literal search and copy. |
+| Download | Save the original object using its filename. |
+| Version history | Inspect and download previous versions and see delete markers. |
+
+Recursive scans run on demand and traverse S3 listing pages; they do not download all object bodies.
+
+### SQS Monitor
+
+| Capability | Description |
+| --- | --- |
+| Queue browser | Discover and filter queues in the configured local AWS environment. |
+| Queue depth | Approximate pending, in-flight and delayed message counts. |
+| Live refresh | Optional automatic refresh every five seconds. |
+| Message inspector | Manual snapshots of message bodies and attributes, including invisible and delayed messages. |
+| Dead-letter queues | Inspect redrive policies; potential DLQs are highlighted by name. |
+
+Message inspection uses LocalStack's [SQS developer endpoint](https://docs.localstack.cloud/aws/services/sqs/) (`/_aws/sqs/messages`), not the normal AWS `ReceiveMessage` operation. It does not intentionally consume messages or change visibility or receive counts. If the developer endpoint is unavailable, the inspector reports an error instead of falling back to consumption.
+
+### Health
+
+View the endpoint, connection status, emulator version and edition, and active services. Expected S3 and SQS states remain visible even if disabled. The emulated AWS region is a backend setting, not a UI control.
 
 ## Configuration
 
-Set environment variables on the command line (no .env file loader).
+The defaults work with a typical LocalStack instance published on port 4566. Override settings using environment variables when starting the process:
 
-| Variable | Default |
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `LOCALSTACK_ENDPOINT` | `http://127.0.0.1:4566` | Local emulator HTTP origin |
+| `LOCALSTACK_REGION` | `us-east-1` | Emulated SDK region |
+| `LOCALSTACK_ACCESS_KEY_ID` | `test` | Local account access key |
+| `LOCALSTACK_SECRET_ACCESS_KEY` | `test` | Local account secret key |
+| `EXPLORER_PORT` | `8787` | Explorer's local web port |
+
+For example:
+
+```bash
+LOCALSTACK_REGION=eu-west-1 EXPLORER_PORT=8788 bash scripts/start.sh
+```
+
+The region is only an emulated namespace: it does not determine where your physical data is stored. Match your application's local region and account credentials, particularly when SQS queues are missing. Use local credentials only, never production AWS credentials. Environment variables are read directly; `.env` files are not loaded automatically.
+
+Only HTTP origins on `127.0.0.1` are accepted for LocalStack. Remote and real AWS endpoints are intentionally rejected.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["Browser · React"] -->|Same-origin HTTP| API["Local Node.js / Express"]
+    API -->|AWS SDK v3| S3["S3"]
+    API -->|AWS SDK v3| SQS["SQS"]
+    API -->|Developer HTTP API| SQS
+    API -->|Health HTTP API| H["Instance health"]
+    subgraph LS["Existing LocalStack · loopback"]
+        S3
+        SQS
+        H
+    end
+```
+
+The browser communicates only with the Explorer server. The server calls LocalStack using an explicit endpoint and local credentials. This avoids direct browser-to-emulator CORS, DNS and local-network permission issues. S3 objects and SQS messages stay in LocalStack; Explorer does not maintain a separate resource database.
+
+**Stack:** TypeScript, React, Vite, Express and AWS SDK for JavaScript v3.
+
+## Safety and operational limits
+
+Explorer is a single-user local debugging tool, not a hosted admin console.
+
+- The server binds to `127.0.0.1`, checks Host, Origin and fetch-site headers, and exposes read-only API routes. Do not expose it through a public proxy or tunnel.
+- There is no authentication inside Explorer. Local processes and users able to access the local port may inspect sensitive artifacts. Treat downloads and copied payloads accordingly.
+- Payloads are rendered as text, never executable HTML. Downloads use attachment headers.
+- S3 previews are limited to 256 KiB. Download the object for full contents. Recursive scans display the first 1,000 matches while counting all scanned matches. Storage totals cover current objects only, not historical versions; concurrent writes can change results.
+- SQS counters are approximate. Inspection is manual and displays the first 100 messages from the returned snapshot. Very large queues may still produce large responses from LocalStack.
+- DLQ name highlighting is heuristic, not authoritative. Check the source queue's redrive policy for confirmation.
+
+## Troubleshooting
+
+| Symptom | What to check |
 | --- | --- |
-| LOCALSTACK_ENDPOINT | http://127.0.0.1:4566 |
-| LOCALSTACK_REGION | us-east-1 |
-| LOCALSTACK_ACCESS_KEY_ID | test |
-| LOCALSTACK_SECRET_ACCESS_KEY | test |
-| EXPLORER_PORT | 8787 |
+| Disconnected | Run `curl -fsS http://127.0.0.1:4566/_localstack/health` and check your port mapping. |
+| No buckets or queues | Confirm S3/SQS are enabled and local credentials match your application. For SQS, also check the region. |
+| Docker Desktop is empty | If you use Colima, run `docker --context colima ps`. Explorer connects to the HTTP endpoint, not the Docker engine. |
+| Message inspection unavailable | Your LocalStack version may not support the developer endpoint. Queue attributes remain available. |
+| Port 8787 already in use | Start with `EXPLORER_PORT=8788 bash scripts/start.sh` and open the new port. |
+| Node/pnpm install error | Verify `node --version` and `pnpm --version` against the prerequisites. |
 
-Example: `LOCALSTACK_REGION=eu-west-1 pnpm dev`. Use the same region and local account credentials as your application. Only HTTP endpoints on 127.0.0.1 are allowed by design.
+You can cross-check resources with the `awslocal` CLI, if installed:
 
-## Features
-
-- S3: bucket list, prefix navigation, page-level name filter, recursive path search and storage summary, paginated objects, text/JSON preview with tree, copy and find (first 256 KiB), metadata, download, object versions and delete markers.
-- SQS: paginated queue list, approximate counters, optional five-second refresh, all attributes including DLQ policy, manual snapshot of visible/in-flight/delayed messages (first 100 displayed). Uses LocalStack's [SQS developer API](https://docs.localstack.cloud/aws/services/sqs/), never the normal consuming ReceiveMessage API. If the endpoint is unsupported, the UI shows an error without falling back to consumption.
-- Health: endpoint, edition, version and service states.
-
-## Safety and limits
-
-Loopback-only HTTP server, Host/origin and fetch-site checks, no CORS, explicit dummy credentials, no write API or cloud fallback. All object payloads are rendered as text and downloads are attachments. This is a local developer tool, not a multi-user server; do not expose it through a proxy or public tunnel. SQS snapshots may be expensive for very large queues; message inspection is manual, and the developer API may return all messages even though only 100 are displayed. Recursive search and storage totals are manual, paginated and cancellable. Totals cover current objects only, not historical versions; scan results may change during concurrent writes. At most 1,000 matching keys are displayed; counts continue across all pages. Download requests time out after two minutes. No sensitive payload is stored by Explorer.
+```bash
+awslocal s3 ls
+awslocal sqs list-queues --region us-east-1
+```
 
 ## Development
 
+```text
+localstack-explorer/
+├── src/
+│   ├── server/       # Configuration, AWS clients and read-only HTTP API
+│   └── web/          # S3, SQS, health and JSON viewer
+├── public/brand/     # SVG logos, app icon and favicon
+├── scripts/          # Local launcher
+├── test/             # Unit and LocalStack integration tests
+├── e2e/              # Playwright browser tests
+└── .github/workflows/ # Continuous integration
+```
+
 ```bash
+pnpm install --frozen-lockfile
 pnpm test
 pnpm build
 pnpm exec playwright install chromium
 pnpm test:browser
 ```
 
-The unit tests cover endpoint guards, message response normalization and URL encoding. Real integration requires your running LocalStack. For the first smoke test compare bucket/queue names and counts with awslocal, open a known JSON artifact, download it, and verify message counts do not change as a result of inspection (pause competing consumers if necessary). No setup or modification of your existing data is required.
+The [CI workflow](https://github.com/daniele21/localstack-explorer/actions/workflows/ci.yml) runs three independent checks:
 
-## Brand assets
+| Check | Coverage |
+| --- | --- |
+| Unit and build | Configuration guards, response normalization, URL encoding, TypeScript and Vite build |
+| LocalStack integration | Real S3 listing, recursive scan, preview, download and SQS inspection without consumption against a disposable 4.10 container |
+| Browser | Chromium navigation, search, JSON viewer, download, mobile layout, reconnect flow and local branding assets using simulated API responses |
 
-See [the visual identity guide](public/brand/README.md) for the SVG logo variants, app icon, favicon and palette.
+The integration test is opt-in outside CI (`EXPLORER_INTEGRATION=1 pnpm test`). **Use a disposable emulator**: the test creates and removes isolated, uniquely named buckets and queues. Do not enable it against a shared or production-like environment.
+
+Browser CI also publishes desktop and mobile preview screenshots as the `brand-browser-preview` artifact on successful runs (available for seven days). The screenshots use synthetic data, not real customer resources.
+
+## Brand
+
+<img src="public/brand/icon.svg" width="64" alt="LocalStack Explorer app icon">
+
+The stacked compass combines infrastructure layers with exploration. The visual identity uses deep navy, explorer blue and teal, with local system fonts and a compact dark interface.
+
+See the [brand guidelines and SVG assets](public/brand/README.md).
+
+## Feedback
+
+For a bug or feature suggestion, open a [GitHub issue](https://github.com/daniele21/localstack-explorer/issues). Include the Explorer version, LocalStack version, relevant error text and reproduction steps. Remove credentials, customer data, job payloads and private artifact paths before sharing logs.
