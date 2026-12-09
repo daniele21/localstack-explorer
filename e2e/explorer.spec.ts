@@ -6,6 +6,7 @@ test.beforeEach(async({page})=>{
     const responses:Record<string,unknown>={
       "/api/health":{endpoint:"http://127.0.0.1:4566",region:"us-east-1",health:{version:"4.10.0",edition:"community",services:{s3:"running",sqs:"running",lambda:"disabled"}}},
       "/api/s3/buckets":[{name:"test-bucket"}],
+      "/api/s3/activity":{count:1,bytes:13,groupCount:1,groups:[{prefix:"runs/",label:"Runs",count:1,bytes:13,oldest:object.modified,newest:object.modified,recent:[object]}],folders:[{prefix:"runs/",label:"Runs",count:1,bytes:13,newest:object.modified}],recent:[object],partial:false,scannedAt:object.modified},
       "/api/s3/objects":url.searchParams.get("prefix")?{folders:[],objects:[object]}:{folders:["runs/"],objects:[]},
       "/api/s3/scan":{count:1,bytes:13,oldest:"2026-01-01T10:00:00Z",newest:"2026-01-01T10:00:00Z",matches:url.searchParams.get("search")?[object]:[]},
       "/api/s3/preview":{text:'{"hello":"x","runId":"run-123","jobTitle":"Data Scientist"}',modified:"2026-01-01T10:00:00Z",size:13,binary:false,truncated:false},
@@ -20,6 +21,7 @@ test.beforeEach(async({page})=>{
 });
 test("S3 navigation, recursive search, summary, JSON and download",async({page})=>{
   await page.goto("/");
+  await page.getByRole("button",{name:"Folders",exact:true}).click();
   await page.getByRole("button",{name:"▸ runs/"}).click();
   await page.getByRole("button",{name:"▤ example.json"}).click();
   await expect(page.locator("pre.payload")).toContainText("hello");
@@ -102,4 +104,14 @@ test("resource context, timestamps and direct navigation",async({page})=>{
   await page.getByRole("link",{name:"run-123",exact:true}).click();
   await expect(page.getByText("Scan complete",{exact:true})).toBeVisible();
   await expect(page.getByText("Newest object modification",{exact:true})).toBeVisible();
+});
+
+test("activity is the default and folder dates are derived from object listings",async({page})=>{
+ await page.goto("/");
+ await expect(page.getByRole("heading",{name:"Recent activity"})).toBeVisible();
+ await expect(page.getByRole("columnheader",{name:"Latest activity"})).toBeVisible();
+ await page.getByRole("button",{name:"Runs",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Runs · latest 1 objects"})).toBeVisible();
+ await page.getByRole("button",{name:"Browse group"}).click();
+ await expect(page.getByRole("button",{name:"▤ example.json"})).toBeVisible();
 });

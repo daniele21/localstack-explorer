@@ -2,6 +2,7 @@ import { S3Client, ListBucketsCommand, ListObjectsV2Command, HeadObjectCommand, 
 import { SQSClient, ListQueuesCommand, GetQueueAttributesCommand, GetQueueUrlCommand } from "@aws-sdk/client-sqs";
 import { Readable } from "node:stream";
 import type { Config } from "./config";
+import { summarizeActivity, type ActivityObject } from "../shared/activity";
 
 export const PREVIEW_LIMIT = 256 * 1024;
 export function normalizeMessages(data: unknown): Record<string, unknown>[] {
@@ -75,6 +76,20 @@ export function createClients(config: Config) {
       const needle = search.toLowerCase();
       const dates=objects.flatMap(o=>o.modified?[o.modified.toISOString()]:[]).sort();
       return { oldest:dates[0], newest:dates.at(-1), count: objects.length, bytes: objects.reduce((n,o)=>n+o.size,0), matches: search ? objects.filter(o=>o.key.toLowerCase().includes(needle)) : [], next: r.NextContinuationToken };
+    },
+    async activity(bucket:string,prefix:string){
+      const objects:ActivityObject[]=[];let token:string|undefined;
+      const deadline=Date.now()+20000;let pages=0;let partial=false;
+      do{
+        const remaining=deadline-Date.now();
+        if(remaining<=0){partial=true;break;}
+        const r=await s3.send(new ListObjectsV2Command({Bucket:bucket,Prefix:prefix,MaxKeys:1000,ContinuationToken:token}),{abortSignal:AbortSignal.timeout(Math.max(1,Math.min(remaining,12000)))});
+        objects.push(...(r.Contents??[]).flatMap(o=>o.Key&&!o.Key.endsWith("/")?[{key:o.Key,size:o.Size??0,modified:o.LastModified?.toISOString()}]:[]));
+        pages++;
+        if(r.NextContinuationToken&&r.NextContinuationToken===token){partial=true;break;}
+        token=r.NextContinuationToken;
+      }while(token&&pages<20);
+      return {...summarizeActivity(objects,prefix),partial:partial||!!token,scannedAt:new Date().toISOString()};
     },
     async metadata(bucket: string, key: string, version?: string) {
       const r = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key, VersionId: version }), signal());
