@@ -34,21 +34,22 @@ test("S3 navigation, recursive search, summary, JSON and download",async({page})
   expect((await download).suggestedFilename()).toBe("example.json");
   await page.getByRole("textbox",{name:"Search full bucket"}).fill("example");
   await page.getByRole("button",{name:"Search",exact:true}).click();
-  await expect(page.getByText("1 matches for")).toBeVisible();
+  await expect(page.getByText("1 match for")).toBeVisible();
+  await expect(page.getByText("Scan complete")).toBeVisible();
   await page.getByRole("button",{name:"Storage summary"}).click();
   await expect(page.getByText("Scan complete")).toBeVisible();
-  await expect(page.getByText("1 objects · 13 B · 1 pages")).toBeVisible();
+  await expect(page.getByText("Entire bucket · 1 object · 13 B · 1 page")).toBeVisible();
 });
 test("SQS inspection and compact health on mobile",async({page})=>{
   await page.setViewportSize({width:390,height:844});
   await page.goto("/");
-  await page.getByRole("button",{name:/SQS Message queues/}).click();
+  await page.getByRole("button",{name:"SQS",exact:true}).click();
   await page.getByRole("button",{name:"jobs-dlq"}).click();
   await expect(page.getByText("Possible DLQ")).toBeVisible();
   await page.getByRole("button",{name:"Inspect messages"}).click();
   await page.getByText("m1",{exact:true}).click();
   await expect(page.locator("pre.payload")).toContainText("job");
-  await page.getByRole("button",{name:/Health Instance status/}).click();
+  await page.getByRole("button",{name:"Health",exact:true}).click();
   await expect(page.getByText("4.10.0",{exact:true})).toBeVisible();
   await expect(page.getByText("REGION",{exact:true})).toHaveCount(0);
   await expect(page.getByText("lambda",{exact:true})).toHaveCount(0);
@@ -62,5 +63,5 @@ test("API error is visible and retryable",async({page})=>{
   // Restore the baseline mock after removing the override.
   await page.route("**/api/health",route=>route.fulfill({json:{endpoint:"http://127.0.0.1:4566",health:{version:"4.10.0",services:{s3:"running",sqs:"running"}}}}));
   await page.getByRole("button",{name:"Retry"}).click();
-  await expect(page.getByText("Connected",{exact:true})).toBeVisible();
+  await expect(page.getByRole("status").filter({hasText:/^Connected$/})).toBeVisible();
 });
