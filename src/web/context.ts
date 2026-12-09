@@ -39,4 +39,4 @@ export function s3Link(uri:string):string|undefined{
  return m?resourceLink({tab:"s3",bucket:m[1],key:m[2]}):undefined;
 }
 export function resourceLink(params:Record<string,string>):string{return "/#"+new URLSearchParams(params).toString()}
-export function readLocation(hash:string){const p=new URLSearchParams(hash.replace(/^#/,""));return {tab:p.get("tab")==="sqs"?"sqs":p.get("tab")==="health"?"health":"s3",bucket:p.get("bucket")??"",key:p.get("key")??"",queue:p.get("queue")??"",search:p.get("search")??""};}
+export function readLocation(hash:string){const p=new URLSearchParams(hash.replace(/^#/,""));return {tab:p.get("tab")==="sqs"?"sqs":p.get("tab")==="health"?"health":"s3",bucket:p.get("bucket")??"",key:p.get("key")??"",queue:p.get("queue")??"",region:p.get("region")??"",search:p.get("search")??""};}

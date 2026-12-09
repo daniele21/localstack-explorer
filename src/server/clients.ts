@@ -1,4 +1,4 @@
-import { S3Client, ListBucketsCommand, ListObjectsV2Command, HeadObjectCommand, GetObjectCommand, ListObjectVersionsCommand } from "@aws-sdk/client-s3";
+import { S3Client, ListBucketsCommand, ListObjectsV2Command, HeadObjectCommand, GetObjectCommand, ListObjectVersionsCommand, GetBucketLocationCommand } from "@aws-sdk/client-s3";
 import { SQSClient, ListQueuesCommand, GetQueueAttributesCommand, GetQueueUrlCommand } from "@aws-sdk/client-sqs";
 import { Readable } from "node:stream";
 import type { Config } from "./config";
@@ -19,11 +19,37 @@ export function createClients(config: Config) {
   const { endpoint, region, credentials } = config;
   const base = { endpoint, region, credentials, maxAttempts: 1, requestHandler: { connectionTimeout: 2500, requestTimeout: 10000 } };
   const s3 = new S3Client({ ...base, forcePathStyle: true });
-  const sqs = new SQSClient({ ...base, useQueueUrlAsEndpoint: false });
+  const sqsClients=new Map<string,SQSClient>();
+  function sqsFor(r=region){
+    if(!/^[a-z0-9-]{1,40}$/.test(r))throw Error("Invalid emulated region");
+    let client=sqsClients.get(r);
+    if(!client){client=new SQSClient({...base,region:r,useQueueUrlAsEndpoint:false});sqsClients.set(r,client);}
+    return client;
+  }
+  let discovery:{expires:number;promise:Promise<string[]>}|undefined;
+  function discoverRegions(){
+    if(discovery&&Date.now()<discovery.expires)return discovery.promise;
+    const promise=(async()=>{
+      const candidates=new Set([region,"us-east-1","eu-central-1","eu-west-1","us-west-2"]);
+      try{
+        const result=await s3.send(new ListBucketsCommand({}),signal());
+        const buckets=(result.Buckets??[]).slice(0,20);
+        for(let i=0;i<buckets.length;i+=5){
+          const locations=await Promise.allSettled(buckets.slice(i,i+5).map(b=>s3.send(new GetBucketLocationCommand({Bucket:b.Name}),signal())));
+          for(const result of locations)if(result.status==="fulfilled"){
+            const location=result.value.LocationConstraint;
+            candidates.add(location==="EU"?"eu-west-1":location||"us-east-1");
+          }
+        }
+      }catch{/* SQS still works without S3. */}
+      return [...candidates].slice(0,20);
+    })();
+    discovery={expires:Date.now()+60000,promise};return promise;
+  }
   const signal = () => ({ abortSignal: AbortSignal.timeout(12000) });
-  async function queueUrl(name: string) {
+  async function queueUrl(name: string, r=region) {
     if (!/^[a-zA-Z0-9_-]+(?:\.fifo)?$/.test(name)) throw new Error("Invalid queue name");
-    const result = await sqs.send(new GetQueueUrlCommand({ QueueName: name }), signal());
+    const result = await sqsFor(r).send(new GetQueueUrlCommand({ QueueName: name }), signal());
     if (!result.QueueUrl) throw new Error("Queue not found");
     return result.QueueUrl;
   }
@@ -88,27 +114,43 @@ export function createClients(config: Config) {
       return { versions: (r.Versions ?? []).filter(v => v.Key === key).map(v => ({ id: v.VersionId, latest: v.IsLatest, size: v.Size, modified: v.LastModified })), deleteMarkers: (r.DeleteMarkers ?? []).filter(v => v.Key === key).map(v => ({ id: v.VersionId, latest: v.IsLatest, modified: v.LastModified })), nextKey: r.NextKeyMarker, nextVersion: r.NextVersionIdMarker };
     },
     async queues(token?: string) {
-      const r = await sqs.send(new ListQueuesCommand({ MaxResults: 50, NextToken: token }), signal());
-      const urls = r.QueueUrls ?? [];
-      const rows = [];
-      for (let i = 0; i < urls.length; i += 8) {
-        rows.push(...await Promise.all(urls.slice(i, i + 8).map(async url => {
-          const name = url.split("/").filter(Boolean).at(-1)!;
-          try {
-            const result = await sqs.send(new GetQueueAttributesCommand({ QueueUrl: url, AttributeNames: ["All"] }), signal());
-            return { name, url, attributes: result.Attributes ?? {} };
-          } catch (e) { return { name, url, error: e instanceof Error ? e.message : "Attributes unavailable", attributes: {} }; }
+      const regions=await discoverRegions();
+      let pending:Record<string,string|undefined>=Object.fromEntries(regions.map(r=>[r,undefined]));
+      if(token){
+        const decoded=JSON.parse(token) as Record<string,string>;
+        pending=Object.fromEntries(Object.entries(decoded).filter(([r,t])=>regions.includes(r)&&typeof t==="string"));
+      }
+      const next:Record<string,string>={};
+      const errors:{region:string;message:string}[]=[];
+      const found:{region:string;url:string}[]=[];
+      await Promise.all(Object.entries(pending).map(async([r,t])=>{
+        try{
+          const result=await sqsFor(r).send(new ListQueuesCommand({MaxResults:50,NextToken:t}),signal());
+          for(const url of result.QueueUrls??[])found.push({region:r,url});
+          if(result.NextToken)next[r]=result.NextToken;
+        }catch(e){errors.push({region:r,message:e instanceof Error?e.message:String(e)});}
+      }));
+      if(errors.length===Object.keys(pending).length&&errors.length)throw Error("Queue listing failed in all checked regions: "+errors[0].message);
+      const rows=[];
+      for(let i=0;i<found.length;i+=8){
+        rows.push(...await Promise.all(found.slice(i,i+8).map(async({region:r,url})=>{
+          const name=url.split("/").filter(Boolean).at(-1)!;
+          try{
+            const result=await sqsFor(r).send(new GetQueueAttributesCommand({QueueUrl:url,AttributeNames:["All"]}),signal());
+            return {name,url,region:r,attributes:result.Attributes??{}};
+          }catch(e){return {name,url,region:r,error:e instanceof Error?e.message:"Attributes unavailable",attributes:{}};}
         })));
       }
-      return { queues: rows, next: r.NextToken };
+      rows.sort((a,b)=>a.name.localeCompare(b.name)||a.region.localeCompare(b.region));
+      return {queues:rows,next:Object.keys(next).length?JSON.stringify(next):undefined,regions:Object.keys(pending),errors};
     },
-    async queue(name: string) {
-      const url=await queueUrl(name);
-      const result=await sqs.send(new GetQueueAttributesCommand({QueueUrl:url,AttributeNames:["All"]}),signal());
-      return {name,url,attributes:result.Attributes??{}};
+    async queue(name: string, r=region) {
+      const url=await queueUrl(name,r);
+      const result=await sqsFor(r).send(new GetQueueAttributesCommand({QueueUrl:url,AttributeNames:["All"]}),signal());
+      return {name,url,region:r,attributes:result.Attributes??{}};
     },
-    async messages(name: string) {
-      const url = await queueUrl(name);
+    async messages(name: string, r=region) {
+      const url=await queueUrl(name,r);
       const params = new URLSearchParams({ QueueUrl: url, ShowInvisible: "true", ShowDelayed: "true" });
       // Never use ReceiveMessage on the actual queue: this endpoint is non-consuming.
       const response = await localGet("/_aws/sqs/messages?" + params);
