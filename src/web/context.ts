@@ -2,7 +2,7 @@
 export type ContextField={label:string;value:string;kind:"id"|"label"|"date"|"s3";path:string};
 const names:Record<string,[string,ContextField["kind"]]> = {
  runid:["Run ID","id"], requestid:["Request ID","id"], jobid:["Job ID","id"], asyncjobid:["Async job ID","id"], correlationid:["Correlation ID","id"], traceid:["Trace ID","id"], scopeid:["Scope ID","id"], artifactid:["Artifact ID","id"],
- jobtype:["Job type","label"], artifacttype:["Artifact type","label"], artifactkind:["Artifact kind","label"], status:["Status","label"], role:["Role","label"], rolename:["Role","label"], jobtitle:["Job title","label"], company:["Company","label"], companyname:["Company","label"],
+ jobtype:["Job type","label"], artifacttype:["Artifact type","label"], artifactkind:["Artifact kind","label"], status:["Status","label"], role:["Role","label"], rolename:["Role","label"], roletitle:["Role title","label"], jobtitle:["Job title","label"], company:["Company","label"], companyname:["Company","label"],
  createdat:["Created at","date"], updatedat:["Updated at","date"], startedat:["Started at","date"], completedat:["Completed at","date"], finishedat:["Finished at","date"], generatedat:["Generated at","date"], timestamp:["Timestamp","date"],
  s3uri:["S3 URI","s3"], artifacturi:["Artifact URI","s3"], objecturi:["Object URI","s3"], storageuri:["Storage URI","s3"]
 };

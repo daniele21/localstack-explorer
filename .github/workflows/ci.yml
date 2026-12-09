@@ -33,7 +33,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Start disposable LocalStack 4.10
         run: |
-          docker run -d --name explorer-test -p 127.0.0.1:4566:4566 -e SERVICES=s3,sqs localstack/localstack:4.10
+          docker run -d --name explorer-test -p 127.0.0.1:4566:4566 -e SERVICES=s3,sqs -e SQS_ENDPOINT_STRATEGY=path localstack/localstack:4.10
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:4566/_localstack/health | jq -e '(.services.s3 == "available" or .services.s3 == "running") and (.services.sqs == "available" or .services.sqs == "running")'; then exit 0; fi
             sleep 2

@@ -83,7 +83,9 @@ export function createClients(config: Config) {
       do{
         const remaining=deadline-Date.now();
         if(remaining<=0){partial=true;break;}
-        const r=await s3.send(new ListObjectsV2Command({Bucket:bucket,Prefix:prefix,MaxKeys:1000,ContinuationToken:token}),{abortSignal:AbortSignal.timeout(Math.max(1,Math.min(remaining,12000)))});
+        let r;
+        try{r=await s3.send(new ListObjectsV2Command({Bucket:bucket,Prefix:prefix,MaxKeys:1000,ContinuationToken:token}),{abortSignal:AbortSignal.timeout(Math.max(1,Math.min(remaining,12000)))});}
+        catch(e){if(pages===0)throw e;partial=true;break;}
         objects.push(...(r.Contents??[]).flatMap(o=>o.Key&&!o.Key.endsWith("/")?[{key:o.Key,size:o.Size??0,modified:o.LastModified?.toISOString()}]:[]));
         pages++;
         if(r.NextContinuationToken&&r.NextContinuationToken===token){partial=true;break;}

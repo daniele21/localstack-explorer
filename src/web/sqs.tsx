@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { api, pretty, dateLabel } from "./api";
 import { extractContext, epochDate, messageAttributes, resourceLink } from "./context";
 import { ContextSummary, CopyLink } from "./resource-context";
@@ -10,8 +10,10 @@ const queueId=(q:Queue)=>JSON.stringify([q.name,q.region??""]);
 type Messages={total:number;messages:Record<string,unknown>[]};
 function QueueDetail({queue}:{queue:Queue}) {
   const [inspect,setInspect]=useState(false);
+  const detailRef=useRef<HTMLElement>(null);
+  useEffect(()=>{detailRef.current?.scrollIntoView({block:"start"});},[]);
   const messages=useResource(s=>inspect?api<Messages>("sqs/messages",{name:queue.name,region:queue.region},s):Promise.resolve(undefined),queueId(queue)+":"+inspect);
-  return <section className="panel detail"><div className="toolbar"><div><div className="eyebrow">QUEUE INSPECTOR</div><h2>{queue.name}</h2></div><button onClick={()=>{if(inspect)messages.refresh();else setInspect(true);}}>{inspect?"Refresh messages":"Inspect messages"}</button></div><p className="muted break">{queue.url}</p><CopyLink href={resourceLink({tab:"sqs",queue:queue.name,...(queue.region?{region:queue.region}:{})})}/><dl className="context-grid"><div><dt>Queue created</dt><dd>{dateLabel(epochDate(queue.attributes.CreatedTimestamp,"seconds"))}</dd></div><div><dt>Queue last modified</dt><dd>{dateLabel(epochDate(queue.attributes.LastModifiedTimestamp,"seconds"))}</dd></div></dl>
+  return <section ref={detailRef} className="panel detail"><div className="toolbar"><div><div className="eyebrow">QUEUE INSPECTOR</div><h2>{queue.name}</h2></div><button onClick={()=>{if(inspect)messages.refresh();else setInspect(true);}}>{inspect?"Refresh messages":"Inspect messages"}</button></div><p className="muted break">{queue.url}</p><CopyLink href={resourceLink({tab:"sqs",queue:queue.name,...(queue.region?{region:queue.region}:{})})}/><dl className="context-grid"><div><dt>Queue created</dt><dd>{dateLabel(epochDate(queue.attributes.CreatedTimestamp,"seconds"))}</dd></div><div><dt>Queue last modified</dt><dd>{dateLabel(epochDate(queue.attributes.LastModifiedTimestamp,"seconds"))}</dd></div></dl>
     <p className="notice">Non-consuming inspection via LocalStack developer API. Includes invisible and delayed messages; no visibility changes.</p>
     {messages.error&&<p className="error" role="alert">Message inspection unavailable: {messages.error}. Queue attributes remain available. No ReceiveMessage fallback.</p>}
     {messages.loading&&inspect&&<p>Loading messages…</p>}
