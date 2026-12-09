@@ -1,0 +1,66 @@
+import { test, expect } from "@playwright/test";
+test.beforeEach(async({page})=>{
+  await page.route("**/api/**",async route=>{
+    const url=new URL(route.request().url()); const p=url.pathname;
+    const object={key:"runs/example.json",size:13,modified:"2026-01-01"};
+    const responses:Record<string,unknown>={
+      "/api/health":{endpoint:"http://127.0.0.1:4566",region:"us-east-1",health:{version:"4.10.0",edition:"community",services:{s3:"running",sqs:"running",lambda:"disabled"}}},
+      "/api/s3/buckets":[{name:"test-bucket"}],
+      "/api/s3/objects":url.searchParams.get("prefix")?{folders:[],objects:[object]}:{folders:["runs/"],objects:[]},
+      "/api/s3/scan":{count:1,bytes:13,matches:url.searchParams.get("search")?[object]:[]},
+      "/api/s3/preview":{text:'{"hello":"x"}',size:13,binary:false,truncated:false},
+      "/api/s3/versions":{versions:[{id:"v1",latest:true}],deleteMarkers:[]},
+      "/api/sqs/queues":{queues:[{name:"jobs-dlq",url:"http://127.0.0.1:4566/000000000000/jobs-dlq",attributes:{ApproximateNumberOfMessages:"1",ApproximateNumberOfMessagesNotVisible:"0",ApproximateNumberOfMessagesDelayed:"0"}}]},
+      "/api/sqs/messages":{total:1,messages:[{MessageId:"m1",Body:'{"job":"test"}'}]}
+    };
+    if(p==="/api/s3/download")return route.fulfill({body:'{"hello":"x"}',headers:{"content-disposition":"attachment; filename=example.json","content-type":"application/octet-stream"}});
+    if(!(p in responses))return route.fulfill({status:404,json:{error:"Unknown route"}});
+    return route.fulfill({json:responses[p]});
+  });
+});
+test("S3 navigation, recursive search, summary, JSON and download",async({page})=>{
+  await page.goto("/");
+  await page.getByRole("button",{name:"▸ runs/"}).click();
+  await page.getByRole("button",{name:"▤ example.json"}).click();
+  await expect(page.locator("pre.payload")).toContainText("hello");
+  await page.getByRole("button",{name:"Tree",exact:true}).click();
+  await expect(page.locator(".json-tree")).toContainText("hello");
+  await page.getByRole("textbox",{name:"Find in preview"}).fill("hello");
+  await expect(page.locator("mark")).toHaveText("hello");
+  await page.getByRole("button",{name:"Versions",exact:true}).click();
+  await expect(page.getByRole("button",{name:/Latest · v1/})).toBeVisible();
+  const download=page.waitForEvent("download");
+  await page.getByRole("link",{name:"Download"}).click();
+  expect((await download).suggestedFilename()).toBe("example.json");
+  await page.getByRole("textbox",{name:"Search full bucket"}).fill("example");
+  await page.getByRole("button",{name:"Search",exact:true}).click();
+  await expect(page.getByText("1 matches for")).toBeVisible();
+  await page.getByRole("button",{name:"Storage summary"}).click();
+  await expect(page.getByText("Scan complete")).toBeVisible();
+  await expect(page.getByText("1 objects · 13 B · 1 pages")).toBeVisible();
+});
+test("SQS inspection and compact health on mobile",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/");
+  await page.getByRole("button",{name:/SQS Message queues/}).click();
+  await page.getByRole("button",{name:"jobs-dlq"}).click();
+  await expect(page.getByText("Possible DLQ")).toBeVisible();
+  await page.getByRole("button",{name:"Inspect messages"}).click();
+  await page.getByText("m1",{exact:true}).click();
+  await expect(page.locator("pre.payload")).toContainText("job");
+  await page.getByRole("button",{name:/Health Instance status/}).click();
+  await expect(page.getByText("4.10.0",{exact:true})).toBeVisible();
+  await expect(page.getByText("REGION",{exact:true})).toHaveCount(0);
+  await expect(page.getByText("lambda",{exact:true})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+test("API error is visible and retryable",async({page})=>{
+  await page.route("**/api/health",route=>route.fulfill({status:502,json:{error:"Offline"}}));
+  await page.goto("/");
+  await expect(page.getByRole("alert")).toContainText("Offline");
+  await page.unroute("**/api/health");
+  // Restore the baseline mock after removing the override.
+  await page.route("**/api/health",route=>route.fulfill({json:{endpoint:"http://127.0.0.1:4566",health:{version:"4.10.0",services:{s3:"running",sqs:"running"}}}}));
+  await page.getByRole("button",{name:"Retry"}).click();
+  await expect(page.getByText("Connected",{exact:true})).toBeVisible();
+});

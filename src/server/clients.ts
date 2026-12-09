@@ -42,6 +42,13 @@ export function createClients(config: Config) {
       const r = await s3.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, Delimiter: "/", MaxKeys: 200, ContinuationToken: token }), signal());
       return { folders: (r.CommonPrefixes ?? []).map(p => p.Prefix!), objects: (r.Contents ?? []).map(o => ({ key: o.Key!, size: o.Size ?? 0, modified: o.LastModified, etag: o.ETag })), next: r.NextContinuationToken };
     },
+    async scan(bucket: string, prefix: string, search: string, token?: string) {
+      // One bounded page per request. No delimiter: include nested objects.
+      const r = await s3.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, MaxKeys: 1000, ContinuationToken: token }), signal());
+      const objects = (r.Contents ?? []).map(o => ({ key: o.Key!, size: o.Size ?? 0, modified: o.LastModified }));
+      const needle = search.toLowerCase();
+      return { count: objects.length, bytes: objects.reduce((n,o)=>n+o.size,0), matches: search ? objects.filter(o=>o.key.toLowerCase().includes(needle)) : [], next: r.NextContinuationToken };
+    },
     async metadata(bucket: string, key: string, version?: string) {
       const r = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key, VersionId: version }), signal());
       return { size: r.ContentLength ?? 0, type: r.ContentType, modified: r.LastModified, etag: r.ETag, version: r.VersionId, metadata: r.Metadata };

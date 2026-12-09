@@ -31,6 +31,7 @@ export function createApp(config: Config, clients = createClients(config)) {
   api.get("/health", async (_req, res) => { res.json({ endpoint: config.endpoint, region: config.region, health: await clients.health() }); });
   api.get("/s3/buckets", async (_req, res) => { res.json(await clients.buckets()); });
   api.get("/s3/objects", async (req, res) => { res.json(await clients.objects(param(req,"bucket")!, param(req,"prefix",false) ?? "", param(req,"token",false))); });
+  api.get("/s3/scan", async (req, res) => { res.json(await clients.scan(param(req,"bucket")!, param(req,"prefix",false) ?? "", param(req,"search",false) ?? "", param(req,"token",false))); });
   api.get("/s3/preview", async (req, res) => { res.json(await clients.preview(param(req,"bucket")!, param(req,"key")!, param(req,"version",false))); });
   api.get("/s3/versions", async (req, res) => { res.json(await clients.versions(param(req,"bucket")!, param(req,"key")!, param(req,"keyMarker",false), param(req,"versionMarker",false))); });
   api.get("/s3/download", async (req, res) => {

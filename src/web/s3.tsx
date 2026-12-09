@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { api, apiUrl, dateLabel, pretty, sizeLabel } from "./api";
 import { useResource } from "./useResource";
+import { BucketScan } from "./scan";
+import { JsonViewer } from "./json-viewer";
 type Bucket={name:string;created?:string};
 type Page={folders:string[];objects:{key:string;size:number;modified?:string}[];next?:string};
 type Preview={text:string;size:number;type?:string;modified?:string;etag?:string;version?:string;metadata?:Record<string,string>;binary:boolean;truncated:boolean};
@@ -17,7 +19,7 @@ function ObjectDetail({bucket,object,onClose}:{bucket:string;object:string;onClo
     <div className="toolbar wrap"><a className="button primary" href={apiUrl("s3/download",params)} download>Download</a><button onClick={()=>setShowVersions(v=>!v)}>{showVersions?"Hide versions":"Versions"}</button><button onClick={()=>setVersion(undefined)} disabled={!version}>Current</button></div>
     {showVersions&&<div className="version-list">{versions.error&&<p className="error">{versions.error}</p>}{versions.loading&&<p>Loading versions…</p>}{versions.data?.versions.map(v=><button key={v.id} className={version===v.id?"selected":""} onClick={()=>setVersion(v.id)}>{v.latest?"Latest · ":""}{v.id} · {dateLabel(v.modified)}</button>)}{versions.data?.deleteMarkers.map(v=><p key={v.id}>Delete marker · {v.id} · {dateLabel(v.modified)}</p>)}{versions.data?.nextKey&&<button onClick={()=>setMarkers({keyMarker:versions.data?.nextKey,versionMarker:versions.data?.nextVersion})}>Next versions</button>}<button onClick={()=>setMarkers({})}>First page</button></div>}
     {preview.error&&<p role="alert" className="error">{preview.error}</p>}{preview.loading&&<p className="muted">Loading preview…</p>}
-    {p&&<><p className="muted">{sizeLabel(p.size)} · {p.type??"Unknown type"} · {dateLabel(p.modified)}</p>{p.truncated&&<p className="notice">Preview limited to first 256 KiB. Download for full content.</p>}{p.binary?<p className="notice">Binary object. Download to inspect.</p>:<pre className="payload">{p.truncated?p.text:pretty(p.text)}</pre>}<details><summary>Metadata</summary><pre>{pretty({...p,text:undefined})}</pre></details></>}
+    {p&&<><p className="muted">{sizeLabel(p.size)} · {p.type??"Unknown type"} · {dateLabel(p.modified)}</p>{p.truncated&&<p className="notice">Preview limited to first 256 KiB. Download for full content.</p>}{p.binary?<p className="notice">Binary object. Download to inspect.</p>:<JsonViewer key={version??"current"} text={p.text} truncated={p.truncated}/>}<details><summary>Metadata</summary><pre>{pretty({...p,text:undefined})}</pre></details></>}
   </section>;
 }
 export function S3Explorer() {
@@ -36,8 +38,9 @@ export function S3Explorer() {
   const parts=prefix.split("/").filter(Boolean);
   return <section><p className="description">Browse stored artifacts, inspect JSON and download objects without modifying buckets.</p>
     <div className="panel"><div className="toolbar wrap"><label>Bucket <select value={selected} onChange={e=>{setBucket(e.target.value);navigate("");}}>{(buckets.data??[]).map(b=><option key={b.name}>{b.name}</option>)}</select></label><button onClick={()=>{buckets.refresh();page.refresh();}}>Refresh</button></div>
-      {buckets.error&&<p className="error" role="alert">{buckets.error}</p>}{buckets.loading&&!buckets.data&&<p>Loading buckets…</p>}{buckets.data?.length===0&&<p className="empty">No buckets in this account and region.</p>}
+      {buckets.error&&<p className="error" role="alert">{buckets.error}</p>}{buckets.loading&&!buckets.data&&<p>Loading buckets…</p>}{buckets.data?.length===0&&<p className="empty">No buckets found.</p>}
       {selected&&<><div className="crumbs"><button onClick={()=>navigate("")}>{selected}</button>{parts.map((p,i)=><span key={i}> / <button onClick={()=>navigate(parts.slice(0,i+1).join("/")+"/")}>{p}</button></span>)}</div>
+        <BucketScan key={JSON.stringify([selected,prefix])} bucket={selected} prefix={prefix} onOpen={setObject}/>
         <input aria-label="Filter current page" placeholder="Filter this page by name…" value={search} onChange={e=>setSearch(e.target.value)}/>
         {page.error&&<p role="alert" className="error">{page.error}</p>}{page.loading&&<p className="muted">Loading objects…</p>}
         <div className="table-scroll"><table><thead><tr><th>Name</th><th>Size</th><th>Modified</th></tr></thead><tbody>

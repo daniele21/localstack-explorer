@@ -44,6 +44,11 @@ test("isolated LocalStack 4.10: browse S3 and inspect SQS without consuming", { 
     const query = "bucket=" + name;
     assert.ok((await get("s3/objects?" + query)).folders.includes("runs/"));
     assert.equal((await get("s3/objects?" + query + "&prefix=runs%2F")).objects[0].key, key);
+    const scan = await get("s3/scan?" + query + "&search=EXAMPLE");
+    assert.equal(scan.count, 1);
+    assert.equal(scan.bytes, Buffer.byteLength(body));
+    assert.equal(scan.matches[0].key, key);
+    assert.deepEqual((await get("s3/scan?" + query + "&prefix=missing%2F")).matches, []);
     const objectQuery = query + "&key=" + encodeURIComponent(key);
     assert.equal((await get("s3/preview?" + objectQuery)).text, body);
     const download = await fetch(root + "/api/s3/download?" + objectQuery);
