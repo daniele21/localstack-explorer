@@ -19,3 +19,32 @@ jobs:
       - run: pnpm install --no-frozen-lockfile
       - run: pnpm test
       - run: pnpm build
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --no-frozen-lockfile
+      - name: Start disposable LocalStack 4.10
+        run: |
+          docker run -d --name explorer-test -p 127.0.0.1:4566:4566 -e SERVICES=s3,sqs localstack/localstack:4.10
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4566/_localstack/health | jq -e '(.services.s3 == "available" or .services.s3 == "running") and (.services.sqs == "available" or .services.sqs == "running")'; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - run: pnpm test
+        env:
+          EXPLORER_INTEGRATION: "1"
+      - name: LocalStack logs
+        if: failure()
+        run: docker logs explorer-test
+      - name: Remove disposable container
+        if: always()
+        run: docker rm -f explorer-test || true
