@@ -1,0 +1,54 @@
+import express, { type Request, type Response, type NextFunction } from "express";
+import { pipeline } from "node:stream/promises";
+import { createClients } from "./clients";
+import { isAllowedHost, type Config } from "./config";
+
+class BadRequest extends Error {}
+function param(req: Request, name: string, required = true): string | undefined {
+  const value = req.query[name];
+  if (value === undefined && !required) return undefined;
+  if (typeof value !== "string" || (required && !value) || value.length > 8192) throw new BadRequest("Invalid " + name);
+  return value;
+}
+export function createApp(config: Config, clients = createClients(config)) {
+  const app = express();
+  app.disable("x-powered-by");
+  app.use((req, res, next) => {
+    const host = req.get("host");
+    if (!isAllowedHost(host, config.port) || (req.get("origin") && req.get("origin") !== "http://" + host)) { res.status(403).json({ error: "Local access only" }); return; }
+    res.set({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
+    next();
+  });
+  const api = express.Router();
+  api.use((req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    if (req.method !== "GET") { res.status(405).json({ error: "Read-only API" }); return; }
+    // Reject cross-site subresource requests even without an Origin header.
+    const site = req.get("sec-fetch-site");
+    if (site && site !== "same-origin" && site !== "none") { res.status(403).json({ error: "Same-origin requests only" }); return; }
+    next();
+  });
+  api.get("/health", async (_req, res) => { res.json({ endpoint: config.endpoint, region: config.region, health: await clients.health() }); });
+  api.get("/s3/buckets", async (_req, res) => { res.json(await clients.buckets()); });
+  api.get("/s3/objects", async (req, res) => { res.json(await clients.objects(param(req,"bucket")!, param(req,"prefix",false) ?? "", param(req,"token",false))); });
+  api.get("/s3/preview", async (req, res) => { res.json(await clients.preview(param(req,"bucket")!, param(req,"key")!, param(req,"version",false))); });
+  api.get("/s3/versions", async (req, res) => { res.json(await clients.versions(param(req,"bucket")!, param(req,"key")!, param(req,"keyMarker",false), param(req,"versionMarker",false))); });
+  api.get("/s3/download", async (req, res) => {
+    const key = param(req,"key")!;
+    const object = await clients.download(param(req,"bucket")!, key, param(req,"version",false));
+    const filename = key.split("/").filter(Boolean).at(-1) || "object";
+    res.set({ "Content-Type": "application/octet-stream", "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(filename).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16)), "Content-Security-Policy": "default-src 'none'; sandbox" });
+    if (object.length !== undefined) res.set("Content-Length", String(object.length));
+    res.on("close", () => object.stream.destroy());
+    await pipeline(object.stream, res);
+  });
+  api.get("/sqs/queues", async (req, res) => { res.json(await clients.queues(param(req,"token",false))); });
+  api.get("/sqs/messages", async (req, res) => { res.json(await clients.messages(param(req,"name")!)); });
+  api.use((_req, res) => { res.status(404).json({ error: "Unknown API route" }); });
+  app.use("/api", api);
+  app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) { next(error); return; }
+    res.status(error instanceof BadRequest ? 400 : 502).json({ error: error instanceof Error ? error.message : "LocalStack request failed" });
+  });
+  return app;
+}

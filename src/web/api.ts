@@ -1,0 +1,21 @@
+export function apiUrl(path: string, params: Record<string, string | undefined> = {}) {
+  const q = new URLSearchParams();
+  for (const [k,v] of Object.entries(params)) if (v !== undefined) q.set(k,v);
+  return "/api/" + path + (q.size ? "?" + q : "");
+}
+export async function api<T>(path: string, params?: Record<string, string | undefined>, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(apiUrl(path, params), { signal, cache: "no-store" });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error ?? "Request failed");
+  return data as T;
+}
+export function pretty(value: unknown): string {
+  if (typeof value === "string") {
+    try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; }
+  }
+  return JSON.stringify(value, null, 2) ?? "";
+}
+export function sizeLabel(n: number) {
+  return n < 1024 ? n + " B" : n < 1048576 ? (n/1024).toFixed(1) + " KB" : (n/1048576).toFixed(1) + " MB";
+}
+export function dateLabel(s?: string) { return s ? new Date(s).toLocaleString() : "—"; }

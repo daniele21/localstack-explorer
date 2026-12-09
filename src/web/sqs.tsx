@@ -1,0 +1,36 @@
+import { useState } from "react";
+import { api, pretty } from "./api";
+import { useResource } from "./useResource";
+type Queue={name:string;url:string;attributes:Record<string,string>;error?:string};
+type Queues={queues:Queue[];next?:string};
+type Messages={total:number;messages:Record<string,unknown>[]};
+function QueueDetail({queue}:{queue:Queue}) {
+  const [inspect,setInspect]=useState(false);
+  const messages=useResource(s=>inspect?api<Messages>("sqs/messages",{name:queue.name},s):Promise.resolve(undefined),queue.name+":"+inspect);
+  return <section className="panel detail"><div className="toolbar"><div><div className="eyebrow">QUEUE INSPECTOR</div><h2>{queue.name}</h2></div><button onClick={()=>{if(inspect)messages.refresh();else setInspect(true);}}>{inspect?"Refresh messages":"Inspect messages"}</button></div><p className="muted break">{queue.url}</p>
+    <p className="notice">Non-consuming inspection via LocalStack developer API. Includes invisible and delayed messages; no visibility changes.</p>
+    {messages.error&&<p className="error" role="alert">Message inspection unavailable: {messages.error}. Queue attributes remain available. No ReceiveMessage fallback.</p>}
+    {messages.loading&&inspect&&<p>Loading messages…</p>}
+    {messages.data&&<><p className="muted">Showing {messages.data.messages.length} of {messages.data.total} messages in this snapshot.</p>{messages.data.messages.length===0&&<p className="empty">Queue is empty.</p>}{messages.data.messages.map((m,i)=><details key={String(m.MessageId??i)} className="message"><summary>{String(m.MessageId??"Message "+(i+1))}</summary><pre className="payload">{pretty(m.Body)}</pre><details><summary>Message attributes</summary><pre>{pretty({...m,Body:undefined})}</pre></details></details>)}</>}
+    <details><summary>Queue attributes / DLQ configuration</summary><pre>{pretty(queue.attributes)}</pre></details>
+  </section>;
+}
+export function SQSMonitor() {
+  const [token,setToken]=useState<string|undefined>();
+  const [history,setHistory]=useState<(string|undefined)[]>([]);
+  const [auto,setAuto]=useState(true);
+  const [name,setName]=useState("");
+  const [search,setSearch]=useState("");
+  const list=useResource(s=>api<Queues>("sqs/queues",{token},s),JSON.stringify([token]),auto?5000:0);
+  const rows=list.data?.queues??[];
+  const selected=rows.find(q=>q.name===name);
+  const count=(q:Queue,k:string)=>q.attributes[k]??"—";
+  return <section><p className="description">Track queue depth and inspect payloads without consuming messages.</p>
+    <div className="panel"><div className="toolbar wrap"><input aria-label="Filter queues" placeholder="Filter queues…" value={search} onChange={e=>setSearch(e.target.value)}/><div className="actions"><label><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/> Auto refresh · 5s</label><button onClick={list.refresh}>Refresh</button></div></div>
+      {list.error&&<p role="alert" className="error">{list.error} {rows.length?"(showing last snapshot)":""}</p>}
+      {list.loading&&!list.data&&<p>Loading queues…</p>}
+      <div className="table-scroll"><table><thead><tr><th>Queue</th><th>Pending</th><th>In flight</th><th>Delayed</th></tr></thead><tbody>{rows.filter(q=>q.name.toLowerCase().includes(search.toLowerCase())).map(q=><tr key={q.name} className={name===q.name?"selected":""}><td><button className="link" onClick={()=>setName(q.name)}>{q.name}</button>{q.error&&<small className="bad">{q.error}</small>}</td><td>{count(q,"ApproximateNumberOfMessages")}</td><td>{count(q,"ApproximateNumberOfMessagesNotVisible")}</td><td>{count(q,"ApproximateNumberOfMessagesDelayed")}</td></tr>)}</tbody></table></div>
+      {list.data&&!rows.length&&<p className="empty">No queues found in this region.</p>}
+      <div className="toolbar"><small>Approximate counts · page {history.length+1}</small><div className="actions"><button disabled={!history.length} onClick={()=>{setToken(history.at(-1));setHistory(h=>h.slice(0,-1));setName("");}}>Previous</button><button disabled={!list.data?.next} onClick={()=>{setHistory(h=>[...h,token]);setToken(list.data?.next);setName("");}}>Next</button></div></div>
+    </div>{selected&&<QueueDetail key={selected.name} queue={selected}/>}</section>;
+}
