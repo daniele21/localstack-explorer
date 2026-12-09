@@ -1,6 +1,17 @@
-# LocalStack Explorer
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="public/brand/logo-dark.svg">
+    <img alt="LocalStack Explorer" src="public/brand/logo-light.svg" width="352">
+  </picture>
+  <h1>LocalStack Explorer</h1>
+  <p><strong>Explore your local AWS resources.</strong></p>
+  <p>Local-first · Read-only · No account required</p>
+  <p><a href="https://github.com/daniele21/localstack-explorer/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/daniele21/localstack-explorer/actions/workflows/ci.yml/badge.svg"></a></p>
+</div>
 
 A minimal read-only local dashboard for LocalStack S3 and SQS. Runs independently of your app and Docker engine. No account, external service, Docker socket or database.
+
+An independent community project, not affiliated with LocalStack or AWS.
 
 ## Quick start
 
@@ -48,3 +59,7 @@ pnpm test:browser
 ```
 
 The unit tests cover endpoint guards, message response normalization and URL encoding. Real integration requires your running LocalStack. For the first smoke test compare bucket/queue names and counts with awslocal, open a known JSON artifact, download it, and verify message counts do not change as a result of inspection (pause competing consumers if necessary). No setup or modification of your existing data is required.
+
+## Brand assets
+
+See [the visual identity guide](public/brand/README.md) for the SVG logo variants, app icon, favicon and palette.

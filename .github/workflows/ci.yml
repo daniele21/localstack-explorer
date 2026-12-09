@@ -68,3 +68,9 @@ jobs:
         with:
           name: browser-failures
           path: test-results/
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: brand-browser-preview
+          path: test-results/brand-*.png
+          retention-days: 7

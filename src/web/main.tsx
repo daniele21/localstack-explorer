@@ -12,7 +12,7 @@ function App() {
   const h = health.data;
   const connected = Boolean(h && !health.error);
   return <div className="shell">
-    <aside><div className="brand"><span className="logo">L</span><div>LocalStack<span>EXPLORER</span></div></div>
+    <aside><div className="brand"><img src="/brand/icon.svg" width="44" height="44" alt=""/><div className="brand-name">LocalStack<span>Explorer</span></div></div>
       <p className="nav-label">SERVICES</p>
       {[["s3","S3","Object storage"],["sqs","SQS","Message queues"],["health","Health","Instance status"]].map(([id,title,sub]) => <button key={id} aria-label={title} className={"nav "+(tab===id?"active":"")} onClick={()=>setTab(id)} aria-current={tab===id?"page":undefined}><strong>{title}</strong><small>{sub}</small></button>)}
       <div className="aside-bottom">LOCAL ONLY <span>·</span> READ ONLY</div>

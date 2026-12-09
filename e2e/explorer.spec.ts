@@ -65,3 +65,25 @@ test("API error is visible and retryable",async({page})=>{
   await page.getByRole("button",{name:"Retry"}).click();
   await expect(page.getByRole("status").filter({hasText:/^Connected$/})).toBeVisible();
 });
+
+test("local brand assets and responsive sidebar",async({page})=>{
+  await page.goto("/");
+  const icon=page.locator(".brand img");
+  await expect(icon).toBeVisible();
+  await expect.poll(()=>icon.evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
+  await expect(page.locator(".brand-name")).toHaveText("LocalStackExplorer");
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href","/brand/favicon.svg");
+  for(const name of ["favicon.svg","icon.svg","mark.svg","logo-light.svg","logo-dark.svg","logo-mono.svg"]){
+    const res=await page.request.get("/brand/"+name);
+    expect(res.ok()).toBe(true);
+    expect(res.headers()["content-type"]).toContain("image/svg+xml");
+    expect(await res.text()).toContain("<svg");
+  }
+  await expect(page.getByRole("button",{name:"SQS",exact:true})).toBeVisible();
+  await page.screenshot({path:"test-results/brand-desktop.png"});
+  await page.setViewportSize({width:390,height:844});
+  await expect(icon).toBeVisible();
+  await expect(page.getByRole("button",{name:"Health",exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({path:"test-results/brand-mobile.png"});
+});
