@@ -34,7 +34,7 @@ async function stopChild(c:ChildProcess){
   timer=setTimeout(()=>{if(isAlive(c))c.kill("SIGTERM");timer=setTimeout(()=>{if(isAlive(c))c.kill("SIGKILL");done();},3000);},5000);
  });
 }
-type Session={id:string;token:string;child:ChildProcess;browser:ReturnType<typeof createDatabaseBrowser>;timer?:ReturnType<typeof setTimeout>;deadline:number};
+type Session={id:string;token:string;child:ChildProcess;browser:ReturnType<typeof createDatabaseBrowser>;timer?:ReturnType<typeof setTimeout>;deadline:number;startedAt:number;idleDeadline:number};
 export function createTenantProvider(path=providerPath(),binary=process.env.EXPLORER_PSQL??"psql"){
  let current:Session|undefined;
  let pending:ChildProcess|undefined;
@@ -46,6 +46,7 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
  let closing:Promise<void>|undefined;
  function touch(s:Session){
   clearTimeout(s.timer);
+  s.idleDeadline=Math.min(s.deadline,Date.now()+ttl);
   s.timer=setTimeout(()=>{if(current===s)void close(s.token);},Math.min(ttl,Math.max(0,s.deadline-Date.now())));s.timer.unref();
  }
  async function list(force=false){
@@ -106,16 +107,22 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
    const browser=createDatabaseBrowser([profile],binary,true);
    const overview=await browser.overview(id);
    if(overview?.readOnly!==true||signal?.aborted||!isAlive(c))throw Error("Read-only tenant connection could not be verified");
-   const s:Session={id,token:randomUUID(),child:c,browser,deadline:Date.now()+15*60_000};current=s;pending=undefined;touch(s);
+   const s:Session={id,token:randomUUID(),child:c,browser,deadline:Date.now()+15*60_000,startedAt:Date.now(),idleDeadline:0};current=s;pending=undefined;touch(s);
    c.once("close",()=>{if(current===s){current=undefined;clearTimeout(s.timer);void s.browser.shutdown();}});
    return {id,label:entry.label,token:s.token,database:overview.database};
   }catch(e){if(child)await stopChild(child);throw e;}finally{pending=undefined;busy=false;}
  }
  function browser(id:string,token:string){
   const s=current;
-  if(!s||s.id!==id||s.token!==token||!isAlive(s.child)||Date.now()>=s.deadline)throw Error("Tenant session is closed or expired. Connect again.");
+  if(!s||s.id!==id||s.token!==token||!isAlive(s.child)||Date.now()>=s.idleDeadline)throw Error("Tenant session is closed or expired. Connect again.");
   touch(s);return s.browser;
  }
- return {catalog:async(force=false)=>({enabled:!!path,tenants:await list(force)}),connect,close,browser,
+ function activity(id:string,token:string){
+  const s=current;
+  if(!s||s.id!==id||s.token!==token||!isAlive(s.child)||Date.now()>=s.idleDeadline)return {active:false as const};
+  // Pure in-memory snapshot: no touch(), no provider command and no query.
+  return {active:true as const,startedAt:s.startedAt,idleDeadline:s.idleDeadline,deadline:s.deadline,tlsVerified:true,readOnlyVerified:true,usage:s.browser.usage()};
+ }
+ return {activity,catalog:async(force=false)=>({enabled:!!path,tenants:await list(force)}),connect,close,browser,
   shutdown:async()=>{if(pending)await stopChild(pending);await close();}};
 }

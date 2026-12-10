@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import {createReadActivity,countResultRows,type ReadOperation} from "./read-activity";
 import { promisify } from "node:util";
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -82,16 +83,23 @@ export function managedDetailSQL(kind:Dataset,rawId:string){
 export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env.EXPLORER_PSQL??"psql",strict=false){
  let tail:Promise<unknown>=Promise.resolve(),pending=0,used=0;
  const controller=new AbortController();
- function guarded(id:string,sql:string){
+ const activity=createReadActivity();
+ function guarded(id:string,sql:string,operation:ReadOperation){
   if(!strict)return run(id,sql);
-  if(controller.signal.aborted)throw Error("Session closed.");
-  if(used>=60)throw Error("Session query budget reached. Disconnect and reconnect only if needed.");
-  if(pending>=2)throw Error("Another database request is active. Try again after it completes.");
+  const block=(message:string):never=>{activity.finish(operation,"blocked");throw Error(message);};
+  if(controller.signal.aborted)block("Session closed.");
+  if(used>=60)block("Session query budget reached. Disconnect and reconnect only if needed.");
+  if(pending>=2)block("Another database request is active. Try again after it completes.");
   used++;pending++;
-  const job=tail.then(()=>{controller.signal.throwIfAborted();return run(id,sql);});
+  const job=tail.then(async()=>{
+   if(controller.signal.aborted){activity.finish(operation,"cancelled");throw Error("Session closed.");}
+   activity.start();const start=performance.now();
+   try{return await run(id,sql,(result,bytes)=>activity.finish(operation,"completed",Math.round(performance.now()-start),countResultRows(result),bytes));}
+   catch(error){activity.finish(operation,controller.signal.aborted?"cancelled":"failed",Math.round(performance.now()-start));throw error;}
+  });
   tail=job.catch(()=>{});return job.finally(()=>{pending--;});
  }
- async function run(id:string,sql:string){
+ async function run(id:string,sql:string,onResult?:(result:unknown,bytes:number)=>void){
   const p=profiles.find(x=>x.id===id);
   if(!p)throw Error("Unknown database profile. Configure an explicit local connection first.");
   // Credentials are passed only to the child environment, never the command line or browser.
@@ -101,7 +109,7 @@ export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env
   if(p.tlsHost){env.PGGSSENCMODE="disable";env.PGSSLSNI="1";}
   try{
    const {stdout}=await exec(binary,["-X","-q","-A","-t","-w","-v","ON_ERROR_STOP=1","-c","BEGIN READ ONLY; "+sql+"; COMMIT;"],{env,signal:controller.signal,timeout:strict?13000:14000,maxBuffer:strict?512*1024:2*1024*1024});
-   return JSON.parse(stdout.trim());
+   const result=JSON.parse(stdout.trim());onResult?.(result,Buffer.byteLength(stdout,"utf8"));return result;
   }catch(e){
    const err=e as {code?:unknown;stderr?:string;killed?:boolean};
    if(err.code==="ENOENT")throw Error("PostgreSQL client (psql) not found. Install libpq and add it to PATH.");
@@ -117,10 +125,10 @@ export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env
  }
  return {
   profiles:()=>profiles.map(({id,label,port,database,sslmode})=>({id,label,port,database,sslmode})),
-  overview:(id:string)=>guarded(id,strict?managedOverviewSQL:overviewSQL),
-  records:async(id:string,kind:Dataset,query:string,page:string)=>{const result=await guarded(id,strict?managedRecordsSQL(kind,query,page):recordsSQL(kind,query,page));return strict?{rows:result.rows.slice(0,PAGE),hasMore:result.rows.length>PAGE&&Number(page)<MANAGED_MAX_PAGE}:result;},
-  detail:async(id:string,kind:Dataset,record:string)=>{const result=await guarded(id,strict?managedDetailSQL(kind,record):detailSQL(kind,record));return strict?{...result,relatedMore:result.related.length>PAGE,related:result.related.slice(0,PAGE),childrenMore:(result.children?.length??0)>PAGE,children:result.children?.slice(0,PAGE)}:result;},
+  overview:(id:string)=>guarded(id,strict?managedOverviewSQL:overviewSQL,"overview"),
+  records:async(id:string,kind:Dataset,query:string,page:string)=>{const result=await guarded(id,strict?managedRecordsSQL(kind,query,page):recordsSQL(kind,query,page),kind==="job-titles"?"job-titles-page":"units-page");return strict?{rows:result.rows.slice(0,PAGE),hasMore:result.rows.length>PAGE&&Number(page)<MANAGED_MAX_PAGE}:result;},
+  detail:async(id:string,kind:Dataset,record:string)=>{const result=await guarded(id,strict?managedDetailSQL(kind,record):detailSQL(kind,record),kind==="job-titles"?"job-title-detail":"unit-detail");return strict?{...result,relatedMore:result.related.length>PAGE,related:result.related.slice(0,PAGE),childrenMore:(result.children?.length??0)>PAGE,children:result.children?.slice(0,PAGE)}:result;},
   shutdown:async()=>{controller.abort();await tail;},
-  usage:()=>({queries:used,maxQueries:60,pending})
+  usage:()=>({queries:used,maxQueries:60,pending,...activity.snapshot()})
  };
 }

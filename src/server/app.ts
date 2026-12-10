@@ -39,6 +39,7 @@ export function createApp(config: Config, clients = createClients(config), provi
   api.get("/db/catalog",async(req,res)=>{res.json(await provider.catalog(param(req,"refresh",false)==="1"));});
   api.post("/db/connect",async(req,res)=>{const controller=new AbortController();res.once("close",()=>{if(!res.writableEnded)controller.abort();});res.json(await provider.connect(param(req,"id")!,controller.signal));});
   api.post("/db/disconnect",async(req,res)=>{await provider.close(param(req,"session")!);res.json({closed:true});});
+  api.get("/db/activity",async(req,res)=>{res.json(provider.activity(param(req,"profile")!,param(req,"session")!));});
   api.get("/db/overview",async(req,res)=>{res.json(await database(req).overview(param(req,"profile")!));});
   api.get("/db/records",async(req,res)=>{res.json(await database(req).records(param(req,"profile")!,dataset(param(req,"dataset")!),param(req,"search",false)??"",param(req,"page",false)??"0"));});
   api.get("/db/detail",async(req,res)=>{res.json(await database(req).detail(param(req,"profile")!,dataset(param(req,"dataset")!),param(req,"id")!));});

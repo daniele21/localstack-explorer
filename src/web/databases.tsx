@@ -1,6 +1,7 @@
 import {useState,useEffect,useRef} from "react";
 import {api,dateLabel,tenantAction} from "./api";
 import {useResource} from "./useResource";
+import {SecurityActivity} from "./security-activity";
 type Profile={id:string;label:string;port:number;database:string;sslmode:string};
 type Kind="job-titles"|"units";
 type Tenant={id:string;label:string;available:boolean;reason?:string};
@@ -86,6 +87,7 @@ export function Databases(){
   {profile&&<p className="muted">{profile.label} · 127.0.0.1:{profile.port} / {profile.database} · {ready?"Connected · Read only":overview.loading?"Connecting…":"Not connected"}</p>}
   {overview.error&&<p role="alert" className="error">{overview.error}</p>}
  </div>
+ {managed&&<SecurityActivity key={managed.token} profile={managed.id} session={managed.token} onExpired={()=>{clearRecords();void release();setConnectError("Managed session closed or expired. Connect again if needed.");}}/>}
  {ready&&overview.data&&<>{managed?<div className="notice"><strong>Restricted remote session</strong><p>50 records per page · first 1,000 positions · search this page only. Exact counts and background database refresh are disabled. Session: 2 min idle / 15 min maximum; 60 query budget.</p></div>:<div className="metrics db-metrics"><article><small>ACTIVE JOB TITLES</small><strong>{overview.data.jobTitles?.toLocaleString()??"—"}</strong><small>Updated {dateLabel(overview.data.lastJobTitleUpdate)}</small></article><article><small>ORGANIZATIONAL UNITS</small><strong>{overview.data.units?.toLocaleString()??"—"}</strong><small>Updated {dateLabel(overview.data.lastUnitUpdate)}</small></article></div>}
  <div className="panel"><div className="toolbar wrap"><div className="actions">{(["job-titles","units"] as Kind[]).map(k=><button key={k} aria-pressed={kind===k} onClick={()=>changeKind(k)}>{label(k)}</button>)}</div><button onClick={()=>{if(!managed)overview.refresh();rows.refresh();}}>Refresh</button></div>
  <form className="toolbar wrap" onSubmit={e=>{e.preventDefault();setQuery(search.trim());if(!managed)setPage(0);setSelected(undefined);}}><input aria-label="Search records" placeholder={managed?"Search this page…":"Search "+label(kind).toLowerCase()+"…"} value={search} maxLength={160} onChange={e=>setSearch(e.target.value)}/><div className="actions"><button type="submit">Search</button>{query&&<button type="button" onClick={()=>{setSearch("");setQuery("");if(!managed)setPage(0);setSelected(undefined);}}>Clear</button>}</div></form>

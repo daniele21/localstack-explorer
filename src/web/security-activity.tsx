@@ -1,0 +1,38 @@
+import {useEffect,useRef,useState} from "react";
+import {api} from "./api";
+import {useResource} from "./useResource";
+import type {ActivityEvent} from "../server/read-activity";
+type Snapshot={active:false}|{active:true;startedAt:number;idleDeadline:number;deadline:number;tlsVerified:boolean;readOnlyVerified:boolean;usage:{queries:number;maxQueries:number;pending:number;started:number;completed:number;failed:number;cancelled:number;blocked:number;rows:number;bytes:number;durationMs:number;events:ActivityEvent[]}};
+const names:Record<ActivityEvent["operation"],string>={"overview":"Connection metadata","job-titles-page":"Job titles · page","units-page":"Units · page","job-title-detail":"Job title · detail","unit-detail":"Unit · detail"};
+const duration=(ms:number)=>ms<1000?ms+" ms":(ms/1000).toFixed(1)+" s";
+const bytes=(n:number)=>n<1024?n+" B":(n/1024).toFixed(1)+" KiB";
+const remaining=(ms:number)=>{const s=Math.max(0,Math.ceil(ms/1000));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");};
+export function SecurityActivity({profile,session,onExpired}:{profile:string;session:string;onExpired:()=>void}){
+ const snapshot=useResource(s=>api<Snapshot>("db/activity",{profile,session},s),JSON.stringify([profile,session]),5000);
+ const [now,setNow]=useState(Date.now);
+ const expired=useRef(onExpired);expired.current=onExpired;
+ useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[]);
+ useEffect(()=>{if(snapshot.data?.active===false)expired.current();},[snapshot.data]);
+ const data=snapshot.data?.active===true?snapshot.data:undefined;
+ const usage=data?.usage;
+ return <section className="panel security-activity" aria-label="Security and activity">
+  <div className="toolbar wrap"><div><div className="eyebrow">MANAGED SESSION</div><h2>Security &amp; Activity</h2></div><button onClick={snapshot.refresh}>Refresh activity</button></div>
+  <p className="muted">Local memory only. Activity refresh never queries the database, contacts AWS or extends the session.</p>
+  {snapshot.error&&<p className="error" role="alert">Activity unavailable: {snapshot.error}</p>}
+  {!data&&!snapshot.error&&<p className="muted">Waiting for session status…</p>}
+  {data&&usage&&<>
+   <div className="security-status"><span className={data.readOnlyVerified?"good":"bad"}>{data.readOnlyVerified?"✓ Read-only verified":"Read-only unverified"}</span><span className={data.tlsVerified?"good":"bad"}>{data.tlsVerified?"✓ TLS identity verified":"TLS identity unverified"}</span><span>IAM least privilege: not verified</span></div>
+   <div className="security-metrics">
+    <article><small>Query budget used</small><strong>{usage.queries} / {usage.maxQueries}</strong><progress value={usage.queries} max={usage.maxQueries}/></article>
+    <article><small>Returned rows</small><strong>{usage.rows.toLocaleString()}</strong><small>Includes lookahead</small></article>
+    <article><small>Query output</small><strong>{bytes(usage.bytes)}</strong><small>Successful psql stdout</small></article>
+    <article><small>Query elapsed</small><strong>{duration(usage.durationMs)}</strong><small>Includes connection</small></article>
+   </div>
+   <div className="security-lease"><span>Idle expiry <strong>{remaining(data.idleDeadline-now)}</strong></span><span>Hard expiry <strong>{remaining(data.deadline-now)}</strong></span><span>Pending <strong>{usage.pending}</strong></span></div>
+   <details><summary>Activity log · {usage.completed} completed · {usage.failed} failed · {usage.blocked} blocked · {usage.cancelled} cancelled</summary>
+    <p className="muted">Last 30 events. Counts cover only this core session, not provider preflight, AWS requests, RDS physical I/O or billed costs.</p>
+    <div className="table-scroll"><table className="security-log"><thead><tr><th>Operation</th><th>Time</th><th>Result</th><th>Elapsed</th><th>Rows</th></tr></thead><tbody>{[...usage.events].reverse().map(e=><tr key={e.sequence}><td>{names[e.operation]}</td><td>{new Date(e.at).toLocaleTimeString()}</td><td className={e.outcome==="completed"?"good":"muted"}>{e.outcome}</td><td>{duration(e.durationMs)}</td><td>{e.rows}</td></tr>)}</tbody></table></div>
+   </details>
+  </>}
+ </section>;
+}
