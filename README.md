@@ -1,12 +1,12 @@
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="public/brand/logo-dark.svg">
-    <img alt="LocalStack Explorer" src="public/brand/logo-light.svg" width="352">
+    <img alt="InfraLens" src="public/brand/logo-light.svg" width="352">
   </picture>
 
-  <h1>LocalStack Explorer</h1>
-  <p><strong>Explore your local AWS resources.</strong></p>
-  <p>A minimal, local-first, read-only browser for LocalStack S3 and SQS.</p>
+  <h1>InfraLens</h1>
+  <p><strong>Your infrastructure. In focus.</strong></p>
+  <p>A local-first, read-only workspace for infrastructure resources and authorized database connections.</p>
   <p>
     <a href="https://github.com/daniele21/localstack-explorer/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/daniele21/localstack-explorer/actions/workflows/ci.yml/badge.svg?branch=main"></a>
     <img alt="LocalStack 4.10 tested" src="https://img.shields.io/badge/LocalStack-4.10_tested-2563EB">
@@ -15,11 +15,11 @@
   <p><a href="#quick-start">Quick start</a> · <a href="#features">Features</a> · <a href="#configuration">Configuration</a> · <a href="#development">Development</a></p>
 </div>
 
-## Why LocalStack Explorer?
+## Why InfraLens?
 
 When developing against LocalStack, inspecting stored artifacts and debugging asynchronous jobs should not require a separate cloud account or a full AWS management console.
 
-LocalStack Explorer connects to your **existing local emulator** and provides a focused interface for object storage, message queues and service health. It is designed for everyday debugging: find a JSON artifact, inspect a job payload, check queue depth or download a previous object version.
+InfraLens connects to your **existing local emulator** and provides a focused interface for object storage, message queues and service health. It is designed for everyday debugging: find a JSON artifact, inspect a job payload, check queue depth or download a previous object version.
 
 - **Local-first:** no hosted backend, telemetry, account or Explorer-specific license service.
 - **Read-only:** inspect resources without uploading, deleting, purging or consuming messages.
@@ -113,7 +113,7 @@ LOCALSTACK_REGION=eu-west-1 EXPLORER_PORT=8788 bash scripts/start.sh
 
 The region is only an emulated namespace: it does not determine where your physical data is stored. Match your application's local region and account credentials, particularly when SQS queues are missing. Use local credentials only, never production AWS credentials. Environment variables are read directly; `.env` files are not loaded automatically.
 
-Only HTTP origins on `127.0.0.1` are accepted for LocalStack. Remote and real AWS endpoints are intentionally rejected.
+Only HTTP origins on `127.0.0.1` are accepted for the LocalStack adapter. Remote database connections use a separately installed provider and a TLS-enabled loopback transport.
 
 ## Architecture
 
@@ -200,7 +200,7 @@ Browser CI also publishes desktop and mobile preview screenshots as the `brand-b
 
 ## Brand
 
-<img src="public/brand/icon.svg" width="64" alt="LocalStack Explorer app icon">
+<img src="public/brand/icon.svg" width="64" alt="InfraLens app icon">
 
 The stacked compass combines infrastructure layers with exploration. The visual identity uses deep navy, explorer blue and teal, with local system fonts and a compact dark interface.
 
@@ -222,6 +222,8 @@ The integration suite includes duplicate queue names in different regions, check
 
 ## Optional tenant database browser
 
+LocalStack and database workspaces are independent. Remote providers are opt-in, use an approved read-only database role, and must not automatically modify infrastructure permissions. The core only accepts loopback database URLs and does not discover cloud credentials itself.
+
 The Databases tab connects to explicitly configured local PostgreSQL connections and supports the Talentware job-title and organizational-unit tables. No database is queried until Connect is clicked. It lists active job titles, units, timestamps and explicit associations in both directions. It does not expose arbitrary SQL, employee records, writes, or remote credential discovery.
 
 Install a PostgreSQL client (`psql`) if it is not already on PATH (macOS: `brew install libpq`, then `export PATH="$(brew --prefix libpq)/bin:$PATH"`). No extra Node dependencies are required. Start the server with a local connection:
@@ -239,6 +241,6 @@ For a single tenant, `bash scripts/connect-db.sh` prompts for the tenant label, 
 
 ### Organization-managed tenant catalog
 
-An optional **local executable provider** supplies the tenant list and manages authorized connections. Install a trusted provider separately from the public Explorer repository, at `~/.config/localstack-explorer/tenant-provider` or set `EXPLORER_TENANT_PROVIDER` to its absolute path. Do not install providers from untrusted sources. Start Explorer normally and open Databases; search by tenant label, select, then Connect. No credential entry is required in the UI. The provider should use your existing organization-approved identity and network access. No remote session is opened during catalog discovery.
+An optional **local executable provider** supplies the tenant list and manages authorized connections. Install a trusted provider separately from the public Explorer repository, at `~/.config/infralens/tenant-provider` (the legacy `~/.config/localstack-explorer/tenant-provider` also works) or set `EXPLORER_TENANT_PROVIDER` to its absolute path. Do not install providers from untrusted sources. Start Explorer normally and open Databases; search by tenant label, select, then Connect. No credential entry is required in the UI. The provider should use your existing organization-approved identity and network access. No remote session is opened during catalog discovery.
 
 Provider protocol: `list` emits one JSON array of `{id,label,available,reason?}`. `connect <id>` emits one newline-terminated JSON object `{id,url}` with a TLS-required loopback PostgreSQL URL and remains running until stdin closes. Connection failures may emit a fixed safe `{error}` message; never include secrets. The provider must clean up its transport on EOF, SIGINT and SIGTERM. Explorer keeps credentials only in process memory, checks a read-only overview before returning a session token, closes the previous managed connection on switch, and expires idle sessions after five minutes. Lifecycle POST routes require an explicit same-origin request; database data remains GET-only and fixed-query. Provider installation and cloud access policy are external to this public project. Static profiles remain supported.

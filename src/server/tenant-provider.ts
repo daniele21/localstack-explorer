@@ -17,7 +17,9 @@ export function parseCatalog(value:unknown):CatalogTenant[]{
  }).sort((a,b)=>a.label.localeCompare(b.label));
 }
 export function providerPath(env=process.env){
- const p=env.EXPLORER_TENANT_PROVIDER??join(homedir(),".config","localstack-explorer","tenant-provider");
+ const preferred=join(homedir(),".config","infralens","tenant-provider");
+ const legacy=join(homedir(),".config","localstack-explorer","tenant-provider");
+ const p=env.EXPLORER_TENANT_PROVIDER??(existsSync(preferred)?preferred:legacy);
  if(!isAbsolute(p))throw Error("Tenant provider path must be absolute");
  return existsSync(p)?p:undefined;
 }

@@ -1,6 +1,6 @@
-# LocalStack Explorer — visual identity
+# InfraLens — visual identity
 
-**Payoff:** Explore your local AWS resources.
+**Payoff:** Your infrastructure. In focus.
 
 Independent, local-first, read-only developer tooling. The three layers suggest infrastructure; the compass signals exploration, rather than resource management.
 

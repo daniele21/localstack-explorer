@@ -73,7 +73,7 @@ test("local brand assets and responsive sidebar",async({page})=>{
   const icon=page.locator(".brand img");
   await expect(icon).toBeVisible();
   await expect.poll(()=>icon.evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
-  await expect(page.locator(".brand-name")).toHaveText("LocalStackExplorer");
+  await expect(page.locator(".brand-name")).toHaveText("InfraLens");
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href","/brand/favicon.svg");
   for(const name of ["favicon.svg","icon.svg","mark.svg","logo-light.svg","logo-dark.svg","logo-mono.svg"]){
     const res=await page.request.get("/brand/"+name);
