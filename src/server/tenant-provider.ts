@@ -51,7 +51,7 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
  }
  async function list(force=false){
   if(!path)return [];
-  if(!force&&Date.now()-catalogAt<60_000)return catalog;
+  if(!force&&Date.now()-catalogAt<15*60_000)return catalog;
   if(catalogPromise)return catalogPromise;
   catalogPromise=(async()=>{
    try{

@@ -1,5 +1,5 @@
 export type ReadOperation="overview"|"job-titles-page"|"units-page"|"job-title-detail"|"unit-detail";
-export type ActivityEvent={sequence:number;at:number;operation:ReadOperation;outcome:"completed"|"failed"|"cancelled"|"blocked";durationMs:number;rows:number;bytes:number};
+export type ActivityEvent={sequence:number;at:number;operation:ReadOperation;outcome:"completed"|"failed"|"cancelled"|"blocked"|"cached"|"coalesced";durationMs:number;rows:number;bytes:number};
 export function createReadActivity(){
  let sequence=0,started=0,completed=0,failed=0,cancelled=0,blocked=0,rows=0,bytes=0,durationMs=0;
  const events:ActivityEvent[]=[];
@@ -7,7 +7,7 @@ export function createReadActivity(){
   if(outcome==="completed"){completed++;rows+=returnedRows;bytes+=payloadBytes;}
   else if(outcome==="failed")failed++;
   else if(outcome==="cancelled")cancelled++;
-  else blocked++;
+  else if(outcome==="blocked")blocked++;
   durationMs+=elapsed;
   events.push({sequence:++sequence,at:Date.now(),operation,outcome,durationMs:elapsed,rows:returnedRows,bytes:payloadBytes});
   if(events.length>30)events.shift();

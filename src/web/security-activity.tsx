@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {api} from "./api";
 import {useResource} from "./useResource";
 import type {ActivityEvent} from "../server/read-activity";
-type Snapshot={active:false}|{active:true;startedAt:number;idleDeadline:number;deadline:number;tlsVerified:boolean;readOnlyVerified:boolean;usage:{queries:number;maxQueries:number;pending:number;started:number;completed:number;failed:number;cancelled:number;blocked:number;rows:number;bytes:number;durationMs:number;events:ActivityEvent[]}};
+type Snapshot={active:false}|{active:true;startedAt:number;idleDeadline:number;deadline:number;tlsVerified:boolean;readOnlyVerified:boolean;usage:{queries:number;maxQueries:number;pending:number;cacheHits:number;coalesced:number;cacheEntries:number;cacheBytes:number;started:number;completed:number;failed:number;cancelled:number;blocked:number;rows:number;bytes:number;durationMs:number;events:ActivityEvent[]}};
 const names:Record<ActivityEvent["operation"],string>={"overview":"Connection metadata","job-titles-page":"Job titles · page","units-page":"Units · page","job-title-detail":"Job title · detail","unit-detail":"Unit · detail"};
 const duration=(ms:number)=>ms<1000?ms+" ms":(ms/1000).toFixed(1)+" s";
 const bytes=(n:number)=>n<1024?n+" B":(n/1024).toFixed(1)+" KiB";
@@ -24,14 +24,15 @@ export function SecurityActivity({profile,session,onExpired}:{profile:string;ses
    <div className="security-status"><span className={data.readOnlyVerified?"good":"bad"}>{data.readOnlyVerified?"✓ Read-only verified":"Read-only unverified"}</span><span className={data.tlsVerified?"good":"bad"}>{data.tlsVerified?"✓ TLS identity verified":"TLS identity unverified"}</span><span>IAM least privilege: not verified</span></div>
    <div className="security-metrics">
     <article><small>Query budget used</small><strong>{usage.queries} / {usage.maxQueries}</strong><progress value={usage.queries} max={usage.maxQueries}/></article>
+    <article><small>Reads avoided</small><strong>{(usage.cacheHits??0)+(usage.coalesced??0)}</strong><small>{usage.cacheHits??0} cache hits · {usage.coalesced??0} shared requests</small></article>
     <article><small>Returned rows</small><strong>{usage.rows.toLocaleString()}</strong><small>Includes lookahead</small></article>
     <article><small>Query output</small><strong>{bytes(usage.bytes)}</strong><small>Successful psql stdout</small></article>
     <article><small>Query elapsed</small><strong>{duration(usage.durationMs)}</strong><small>Includes connection</small></article>
    </div>
-   <div className="security-lease"><span>Idle expiry <strong>{remaining(data.idleDeadline-now)}</strong></span><span>Hard expiry <strong>{remaining(data.deadline-now)}</strong></span><span>Pending <strong>{usage.pending}</strong></span></div>
+   <div className="security-lease"><span>Idle expiry <strong>{remaining(data.idleDeadline-now)}</strong></span><span>Hard expiry <strong>{remaining(data.deadline-now)}</strong></span><span>Pending <strong>{usage.pending}</strong></span><span>Session cache <strong>{usage.cacheEntries??0} entries · {bytes(usage.cacheBytes??0)}</strong></span></div>
    <details><summary>Activity log · {usage.completed} completed · {usage.failed} failed · {usage.blocked} blocked · {usage.cancelled} cancelled</summary>
-    <p className="muted">Last 30 events. Counts cover only this core session, not provider preflight, AWS requests, RDS physical I/O or billed costs.</p>
-    <div className="table-scroll"><table className="security-log"><thead><tr><th>Operation</th><th>Time</th><th>Result</th><th>Elapsed</th><th>Rows</th></tr></thead><tbody>{[...usage.events].reverse().map(e=><tr key={e.sequence}><td>{names[e.operation]}</td><td>{new Date(e.at).toLocaleTimeString()}</td><td className={e.outcome==="completed"?"good":"muted"}>{e.outcome}</td><td>{duration(e.durationMs)}</td><td>{e.rows}</td></tr>)}</tbody></table></div>
+    <p className="muted">Last 30 events. Cached and shared requests do not consume query budget or count as database output. Cache size is serialized payload size, not JS heap usage. Counts cover only this core session, not provider preflight, AWS requests, RDS physical I/O or billed costs.</p>
+    <div className="table-scroll"><table className="security-log"><thead><tr><th>Operation</th><th>Time</th><th>Result</th><th>Elapsed</th><th>Rows</th></tr></thead><tbody>{[...usage.events].reverse().map(e=><tr key={e.sequence}><td>{names[e.operation]}</td><td>{new Date(e.at).toLocaleTimeString()}</td><td className={["completed","cached","coalesced"].includes(e.outcome)?"good":"muted"}>{e.outcome}</td><td>{duration(e.durationMs)}</td><td>{e.rows}</td></tr>)}</tbody></table></div>
    </details>
   </>}
  </section>;
