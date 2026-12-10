@@ -1,0 +1,25 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {createDatabaseBrowser,readProfiles} from "../src/server/database";
+test("separate tenant databases, exact relationships and read-only transactions",{skip:process.env.EXPLORER_DB_INTEGRATION!=="1",timeout:60000},async()=>{
+ const profiles=readProfiles();
+ const db=createDatabaseBrowser(profiles);
+ assert.equal(db.profiles().length,2);
+ const a=await db.overview("demo-a"),b=await db.overview("demo-b");
+ assert.equal(a.readOnly,true);assert.equal(b.readOnly,true);
+ assert.equal(a.database,"explorer_a");assert.equal(b.database,"explorer_b");
+ assert.equal(a.jobTitles,1);assert.equal(b.jobTitles,1);assert.equal(a.units,2);
+ const jobs=await db.records("demo-a","job-titles","", "0");
+ assert.equal(jobs.total,1);assert.equal(jobs.rows[0].name,"Data Scientist");assert.equal(jobs.rows[0].related_count,1);
+ const other=await db.records("demo-b","job-titles","","0");
+ assert.equal(other.rows[0].name,"Software Engineer");
+ assert.equal((await db.records("demo-b","job-titles","Data Scientist","0")).total,0);
+ assert.equal((await db.records("demo-a","job-titles","' OR true; --","0")).total,0);
+ assert.equal((await db.records("demo-a","job-titles","","1")).rows.length,0);
+ const d=await db.detail("demo-a","job-titles","1");
+ assert.equal(d.record.name,"Data Scientist");assert.equal(d.related[0].name,"Data & AI");
+ const u=await db.detail("demo-a","units","2");
+ assert.equal(u.record.parent_name,"Engineering");assert.equal(u.related[0].name,"Data Scientist");
+ assert.equal((await db.detail("demo-a","units","1")).children[0].name,"Data & AI");
+ assert.equal((await db.detail("demo-a","job-titles","2")).record,null);
+});

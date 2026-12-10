@@ -115,3 +115,28 @@ test("activity is the default and folder dates are derived from object listings"
  await page.getByRole("button",{name:"Browse group"}).click();
  await expect(page.getByRole("button",{name:"▤ example.json"})).toBeVisible();
 });
+
+test("database profiles require explicit connect and switch without retaining prior tenant records",async({page})=>{
+ let requested:string[]=[];
+ await page.route("**/api/db/**",async route=>{
+  const u=new URL(route.request().url()),id=u.searchParams.get("profile"),dataset=u.searchParams.get("dataset");
+  if(u.pathname.endsWith("/profiles"))return route.fulfill({json:[{id:"a",label:"Tenant A",port:5433,database:"a"},{id:"b",label:"Tenant B",port:15432,database:"b"}]});
+  requested.push(id??"");
+  if(u.pathname.endsWith("/overview"))return route.fulfill({json:{database:id,readOnly:true,jobTitles:1,units:1}});
+  if(u.pathname.endsWith("/records"))return route.fulfill({json:{total:1,rows:[{id:1,name:dataset==="units"?"Engineering":id==="a"?"Data Scientist":"Software Engineer",related_count:1,updated_at:"2026-01-01T10:00:00Z"}]}});
+  if(u.pathname.endsWith("/detail"))return route.fulfill({json:{record:{id:1,name:dataset==="units"?"Engineering":"Data Scientist"},related:[{id:1,name:dataset==="units"?"Data Scientist":"Engineering"}],relatedTotal:1}});
+  return route.fulfill({status:404,json:{error:"Unknown route"}});
+ });
+ await page.goto("/#tab=databases");
+ await expect(page.getByRole("combobox",{name:"Tenant"})).toHaveValue("a");
+ expect(requested).toEqual([]);
+ await page.getByRole("button",{name:"Connect",exact:true}).click();
+ await page.getByRole("button",{name:"Data Scientist",exact:true}).click();
+ await page.getByRole("button",{name:/Engineering ↗/}).click();
+ await expect(page.getByRole("heading",{name:"Engineering",exact:true})).toBeVisible();
+ await page.getByRole("combobox",{name:"Tenant"}).selectOption("b");
+ await expect(page.getByRole("button",{name:"Data Scientist",exact:true})).toHaveCount(0);
+ await page.getByRole("button",{name:"Connect",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Software Engineer",exact:true})).toBeVisible();
+ expect(requested).toContain("a");expect(requested).toContain("b");
+});

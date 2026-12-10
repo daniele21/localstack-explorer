@@ -8,15 +8,15 @@ export function parseProfile(value:unknown):Profile {
  if(!value||typeof value!=="object")throw Error("Invalid database profile");
  const {id,label,url}=value as Record<string,unknown>;
  if(typeof id!=="string"||! /^[a-zA-Z0-9_-]{1,60}$/.test(id)||typeof label!=="string"||!label.trim()||label.length>100||typeof url!=="string")throw Error("Invalid database profile");
- const u=new URL(url);
+ let u:URL;try{u=new URL(url)}catch{throw Error("Invalid PostgreSQL connection URL");}
  if(!["postgres:","postgresql:"].includes(u.protocol)||!["localhost","127.0.0.1"].includes(u.hostname)||u.hash)throw Error("Database profiles must use a PostgreSQL loopback endpoint or local tunnel");
- const port=Number(u.port||5432),database=decodeURIComponent(u.pathname.slice(1)),user=decodeURIComponent(u.username),password=decodeURIComponent(u.password);
+ const port=Number(u.port||5432);let database:string,user:string,password:string;try{database=decodeURIComponent(u.pathname.slice(1));user=decodeURIComponent(u.username);password=decodeURIComponent(u.password)}catch{throw Error("Invalid database URL encoding");}
  const sslmode=u.searchParams.get("sslmode")??"prefer";
  if(!Number.isInteger(port)||port<1||port>65535||! /^[a-zA-Z0-9_.-]+$/.test(database)||! /^[a-zA-Z0-9_.-]+$/.test(user)||!["prefer","require","disable"].includes(sslmode)||[...u.searchParams.keys()].some(k=>k!=="sslmode")||u.searchParams.getAll("sslmode").length>1)throw Error("Invalid database connection settings");
  return {id,label,port,database,user,password,sslmode:sslmode as Profile["sslmode"]};
 }
 export function readProfiles(env:NodeJS.ProcessEnv=process.env){
- const raw=env.EXPLORER_DATABASES_JSON?JSON.parse(env.EXPLORER_DATABASES_JSON):[];
+ let raw:unknown;try{raw=env.EXPLORER_DATABASES_JSON?JSON.parse(env.EXPLORER_DATABASES_JSON):[]}catch{throw Error("Invalid EXPLORER_DATABASES_JSON");}
  if(!Array.isArray(raw)||raw.length>30)throw Error("EXPLORER_DATABASES_JSON must be an array of at most 30 profiles");
  if(env.EXPLORER_DATABASE_URL)raw.push({id:"local",label:env.EXPLORER_TENANT??"Local database",url:env.EXPLORER_DATABASE_URL});
  const profiles=raw.map(parseProfile);

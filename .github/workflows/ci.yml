@@ -74,3 +74,47 @@ jobs:
           name: brand-browser-preview
           path: test-results/brand-*.png
           retention-days: 7
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: fixture-admin
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - name: Install PostgreSQL client if needed
+        run: command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+      - name: Seed isolated synthetic tenant databases
+        env:
+          PGPASSWORD: fixture-admin
+          PGHOST: 127.0.0.1
+          PGPORT: 55432
+          PGUSER: postgres
+          PGDATABASE: postgres
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE explorer_reader LOGIN PASSWORD 'fixture-reader'"
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE explorer_a"
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE explorer_b"
+          psql -X -v ON_ERROR_STOP=1 -d explorer_a -v role_name='Data Scientist' -f test/postgres-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -d explorer_b -v role_name='Software Engineer' -f test/postgres-fixture.sql
+      - name: Database integration
+        env:
+          EXPLORER_DB_INTEGRATION: "1"
+          EXPLORER_DATABASES_JSON: '[{"id":"demo-a","label":"Demo A","url":"postgresql://explorer_reader:fixture-reader@127.0.0.1:55432/explorer_a?sslmode=disable"},{"id":"demo-b","label":"Demo B","url":"postgresql://explorer_reader:fixture-reader@127.0.0.1:55432/explorer_b?sslmode=disable"}]'
+        run: pnpm exec tsx --test test/database.integration.test.ts
