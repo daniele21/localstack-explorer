@@ -1,9 +1,13 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { statSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { homedir } from "node:os";
+import { join } from "node:path";
 const exec=promisify(execFile);
 const PAGE=50;
 export type Dataset="job-titles"|"units";
-type Profile={id:string;label:string;port:number;database:string;user:string;password:string;sslmode:"prefer"|"require"|"disable"};
+type Profile={id:string;label:string;port:number;database:string;user:string;password:string;sslmode:"prefer"|"require"|"disable"|"verify-full";tlsHost?:string;tlsCA?:string};
 export function parseProfile(value:unknown):Profile {
  if(!value||typeof value!=="object")throw Error("Invalid database profile");
  const {id,label,url}=value as Record<string,unknown>;
@@ -14,6 +18,14 @@ export function parseProfile(value:unknown):Profile {
  const sslmode=u.searchParams.get("sslmode")??"prefer";
  if(!Number.isInteger(port)||port<1||port>65535||! /^[a-zA-Z0-9_.-]+$/.test(database)||! /^[a-zA-Z0-9_.-]+$/.test(user)||!["prefer","require","disable"].includes(sslmode)||[...u.searchParams.keys()].some(k=>k!=="sslmode")||u.searchParams.getAll("sslmode").length>1)throw Error("Invalid database connection settings");
  return {id,label,port,database,user,password,sslmode:sslmode as Profile["sslmode"]};
+}
+// Managed provider protocol v2: the transport URL is still loopback only.
+export function verifiedManagedProfile(value:unknown,tlsHost:unknown,ca=process.env.EXPLORER_RDS_CA??join(homedir(),".config","infralens","rds-ca.pem")):Profile{
+ const p=parseProfile(value);
+ if(p.sslmode!=="require"||typeof tlsHost!=="string"||tlsHost.length>253||! /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+rds\.amazonaws\.com$/i.test(tlsHost))throw Error("Managed provider must supply an approved RDS TLS hostname.");
+ if(!isAbsolute(ca))throw Error("RDS CA path must be absolute.");
+ try{const st=statSync(ca);if(!st.isFile()||st.size===0)throw Error();}catch{throw Error("RDS CA bundle missing. Install the approved CA before connecting.");}
+ return {...p,sslmode:"verify-full",tlsHost,tlsCA:ca};
 }
 export function readProfiles(env:NodeJS.ProcessEnv=process.env){
  let raw:unknown;try{raw=env.EXPLORER_DATABASES_JSON?JSON.parse(env.EXPLORER_DATABASES_JSON):[]}catch{throw Error("Invalid EXPLORER_DATABASES_JSON");}
@@ -84,7 +96,9 @@ export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env
   if(!p)throw Error("Unknown database profile. Configure an explicit local connection first.");
   // Credentials are passed only to the child environment, never the command line or browser.
   // Ignore ambient PostgreSQL service, host and startup configuration.
-  const env:NodeJS.ProcessEnv={PATH:process.env.PATH??"/usr/bin:/bin",PGHOST:"127.0.0.1",PGHOSTADDR:"127.0.0.1",PGPORT:String(p.port),PGDATABASE:p.database,PGUSER:p.user,PGPASSWORD:p.password,PGSSLMODE:p.sslmode,PGPASSFILE:"/dev/null",PGSERVICEFILE:"/dev/null",PGCONNECT_TIMEOUT:strict?"8":"4",PGCLIENTENCODING:"UTF8",PGAPPNAME:"localstack-explorer-readonly",PGOPTIONS:strict?"-c default_transaction_read_only=on -c statement_timeout=3000 -c lock_timeout=500 -c idle_in_transaction_session_timeout=5000 -c search_path=pg_catalog,public":"-c default_transaction_read_only=on -c statement_timeout=6000 -c lock_timeout=1500 -c search_path=pg_catalog,public"};
+  const env:NodeJS.ProcessEnv={PATH:process.env.PATH??"/usr/bin:/bin",PGHOST:p.tlsHost??"127.0.0.1",PGHOSTADDR:"127.0.0.1",PGPORT:String(p.port),PGDATABASE:p.database,PGUSER:p.user,PGPASSWORD:p.password,PGSSLMODE:p.sslmode,PGPASSFILE:"/dev/null",PGSERVICEFILE:"/dev/null",PGCONNECT_TIMEOUT:strict?"8":"4",PGCLIENTENCODING:"UTF8",PGAPPNAME:"localstack-explorer-readonly",PGOPTIONS:strict?"-c default_transaction_read_only=on -c statement_timeout=3000 -c lock_timeout=500 -c idle_in_transaction_session_timeout=5000 -c search_path=pg_catalog,public":"-c default_transaction_read_only=on -c statement_timeout=6000 -c lock_timeout=1500 -c search_path=pg_catalog,public"};
+  if(p.tlsCA)env.PGSSLROOTCERT=p.tlsCA;
+  if(p.tlsHost){env.PGGSSENCMODE="disable";env.PGSSLSNI="1";}
   try{
    const {stdout}=await exec(binary,["-X","-q","-A","-t","-w","-v","ON_ERROR_STOP=1","-c","BEGIN READ ONLY; "+sql+"; COMMIT;"],{env,signal:controller.signal,timeout:strict?13000:14000,maxBuffer:strict?512*1024:2*1024*1024});
    return JSON.parse(stdout.trim());
@@ -93,6 +107,7 @@ export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env
    if(err.code==="ENOENT")throw Error("PostgreSQL client (psql) not found. Install libpq and add it to PATH.");
    if(err.killed)throw Error("Database request timed out.");
    const msg=err.stderr??"";
+   if(/certificate|SSL is not enabled|server does not support SSL/i.test(msg))throw Error("Database TLS identity verification failed. Check the approved CA and endpoint.");
    if(/password authentication failed|no password supplied/i.test(msg))throw Error("Database authentication failed. Check the configured credentials.");
    if(/does not exist|undefined column|undefined table/i.test(msg))throw Error("Expected Talentware database tables or columns are missing. Check the selected database and schema.");
    if(/permission denied/i.test(msg))throw Error("The database role does not have permission to read the requested data.");

@@ -23,3 +23,17 @@ test("separate tenant databases, exact relationships and read-only transactions"
  assert.equal((await db.detail("demo-a","units","1")).children[0].name,"Data & AI");
  assert.equal((await db.detail("demo-a","job-titles","2")).record,null);
 });
+
+test("disposable PostgreSQL role refuses writes even in a read-write transaction",{skip:process.env.EXPLORER_DB_INTEGRATION!=="1",timeout:60000},async()=>{
+ const {execFile}=await import("node:child_process");
+ const {promisify}=await import("node:util");
+ const exec=promisify(execFile);
+ // Fixed disposable CI fixture only, not a configurable remote endpoint.
+ if(process.env.CI!=="true")return;
+ const env={PATH:process.env.PATH,PGHOST:"127.0.0.1",PGPORT:"55432",PGDATABASE:"explorer_a",PGUSER:"explorer_reader",PGPASSWORD:"fixture-reader",PGSSLMODE:"disable",PGCONNECT_TIMEOUT:"3"};
+ for(const statement of ["INSERT INTO public.job_title(id,name) VALUES (999,'forbidden')","UPDATE public.job_title SET name='forbidden' WHERE id=1","DELETE FROM public.job_title WHERE id=1","TRUNCATE public.job_title","CREATE TABLE public.forbidden(id int)","CREATE ROLE forbidden"]){
+  await assert.rejects(exec("psql",["-X","-w","-v","ON_ERROR_STOP=1","-c","BEGIN READ WRITE; "+statement+"; ROLLBACK;"],{env,timeout:5000}),/permission denied|must be owner|must have createrole/i);
+ }
+ const result=await exec("psql",["-X","-w","-At","-c","SELECT name FROM public.job_title WHERE id=1"],{env,timeout:5000});
+ assert.equal(result.stdout.trim(),"Data Scientist");
+});

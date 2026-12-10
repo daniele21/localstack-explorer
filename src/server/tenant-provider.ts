@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join,isAbsolute } from "node:path";
-import { createDatabaseBrowser,parseProfile } from "./database";
+import { createDatabaseBrowser,verifiedManagedProfile } from "./database";
 const exec=promisify(execFile);
 const validId=(x:unknown):x is string=>typeof x==="string"&&/^[a-zA-Z0-9_-]{1,60}$/.test(x);
 export type CatalogTenant={id:string;label:string;available:boolean;reason?:string};
@@ -80,7 +80,7 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
    child=spawn(path,["connect",id],{stdio:["pipe","pipe","pipe"],windowsHide:true});
    const c=child;pending=c;
    c.stdin?.on("error",()=>{});c.stderr?.resume(); // Never log provider output or secrets.
-   const url=await new Promise<string>((resolve,reject)=>{
+   const connection=await new Promise<{url:string;tlsHost:string}>((resolve,reject)=>{
     let output="";
     const cleanup=()=>{clearTimeout(timer);signal?.removeEventListener("abort",abort);c.stdout?.off("data",data);c.off("exit",exit);};
     const fail=(message:string)=>{cleanup();reject(Error(message));};
@@ -93,8 +93,8 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
      try{
       const v=JSON.parse(output.slice(0,i));
       if(v&&typeof v.error==="string"){fail("Tenant connection unavailable: "+v.error.slice(0,160).replace(/[\r\n]/g," "));return;}
-      if(v?.id!==id||typeof v.url!=="string")throw Error();
-      cleanup();resolve(v.url);
+      if(v?.id!==id||typeof v.url!=="string"||typeof v.tlsHost!=="string")throw Error();
+      cleanup();resolve({url:v.url,tlsHost:v.tlsHost});
      }catch{fail("Invalid provider connection response");}
     };
     const timer=setTimeout(()=>fail("Tenant connection timed out"),120000);
@@ -102,8 +102,7 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
    });
    c.stdout?.resume();
    if(signal?.aborted||!isAlive(c))throw Error("Tenant connection closed");
-   const profile=parseProfile({id,label:entry.label,url});
-   if(profile.sslmode!=="require")throw Error("Managed connections require TLS");
+   const profile=verifiedManagedProfile({id,label:entry.label,url:connection.url},connection.tlsHost);
    const browser=createDatabaseBrowser([profile],binary,true);
    const overview=await browser.overview(id);
    if(overview?.readOnly!==true||signal?.aborted||!isAlive(c))throw Error("Read-only tenant connection could not be verified");
