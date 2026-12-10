@@ -37,3 +37,15 @@ test("disposable PostgreSQL role refuses writes even in a read-write transaction
  const result=await exec("psql",["-X","-w","-At","-c","SELECT name FROM public.job_title WHERE id=1"],{env,timeout:5000});
  assert.equal(result.stdout.trim(),"Data Scientist");
 });
+
+// Deliberately use the writer only on the synthetic CI database, never on a configurable tenant.
+test("read-only transaction rejects persistent writes even for a privileged fixture identity",{skip:process.env.EXPLORER_DB_INTEGRATION!=="1"||process.env.CI!=="true",timeout:60000},async()=>{
+ const {execFile}=await import("node:child_process");const {promisify}=await import("node:util");const exec=promisify(execFile);
+ const env={PATH:process.env.PATH,PGHOST:"127.0.0.1",PGHOSTADDR:"127.0.0.1",PGPORT:"55432",PGDATABASE:"explorer_a",PGUSER:"postgres",PGPASSWORD:"fixture-admin",PGSSLMODE:"disable",PGCONNECT_TIMEOUT:"3",PGOPTIONS:"-c default_transaction_read_only=on -c statement_timeout=3000 -c lock_timeout=500"};
+ const args=["-X","-w","-q","-At","-v","ON_ERROR_STOP=1","-c"];
+ const baseline=await exec("psql",[...args,"BEGIN READ ONLY; SELECT name FROM public.job_title WHERE id=1; ROLLBACK;"],{env,timeout:5000});assert.equal(baseline.stdout.trim(),"Data Scientist");
+ for(const sql of ["INSERT INTO public.job_title(id,name) VALUES (999,'forbidden')","UPDATE public.job_title SET name='forbidden' WHERE id=1","DELETE FROM public.job_title WHERE id=1","TRUNCATE public.job_title","CREATE TABLE public.forbidden(id int)","CREATE ROLE forbidden"]){
+  await assert.rejects(exec("psql",[...args,"BEGIN READ ONLY; "+sql+"; ROLLBACK;"],{env,timeout:5000}),/read-only transaction/i);
+ }
+ const after=await exec("psql",[...args,"BEGIN READ ONLY; SELECT name FROM public.job_title WHERE id=1; ROLLBACK;"],{env,timeout:5000});assert.equal(after.stdout.trim(),baseline.stdout.trim());
+});
