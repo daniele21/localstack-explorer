@@ -14,4 +14,6 @@ if (process.argv.includes("--production")) {
   const vite = await createVite({ server: { middlewareMode: true, hmr: { server } }, appType: "spa" });
   app.use(vite.middlewares);
 }
+let closing=false;
+for(const signal of ["SIGINT","SIGTERM"] as const)process.once(signal,()=>{if(closing)return;closing=true;void Promise.resolve(app.locals.shutdownTenantProvider()).finally(()=>server.close(()=>process.exit(0)));setTimeout(()=>process.exit(1),20000).unref();});
 server.listen(config.port, "127.0.0.1", () => console.log("LocalStack Explorer: http://127.0.0.1:" + config.port + " → " + config.endpoint + " (" + config.region + ")"));

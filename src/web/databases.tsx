@@ -1,15 +1,18 @@
 import {useState,useEffect,useRef} from "react";
-import {api,dateLabel} from "./api";
+import {api,dateLabel,tenantAction} from "./api";
 import {useResource} from "./useResource";
 type Profile={id:string;label:string;port:number;database:string;sslmode:string};
 type Kind="job-titles"|"units";
+type Tenant={id:string;label:string;available:boolean;reason?:string};
+type Catalog={enabled:boolean;tenants:Tenant[]};
+type Managed={id:string;label:string;token:string;database:string};
 type RecordRow={id:number;name:string;customer_id?:string;parent_id?:number;parent_name?:string;category_id?:number;is_core_business?:boolean;created_at?:string;updated_at?:string;confirmed_at?:string;related_count?:number};
 type Overview={database:string;readOnly:boolean;jobTitles:number;units:number;lastJobTitleUpdate?:string;lastUnitUpdate?:string};
 type Page={rows:RecordRow[];total:number};
 type Detail={record:RecordRow|null;related:RecordRow[];relatedTotal:number;children?:RecordRow[]};
 const label=(k:Kind)=>k==="job-titles"?"Job titles":"Organizational units";
-function Inspector({profile,kind,id,onNavigate,onClose}:{profile:string;kind:Kind;id:number;onNavigate:(kind:Kind,id:number)=>void;onClose:()=>void}){
- const detail=useResource(s=>api<Detail>("db/detail",{profile,dataset:kind,id:String(id)},s),JSON.stringify([profile,kind,id]));
+function Inspector({profile,session,kind,id,onNavigate,onClose}:{profile:string;session?:string;kind:Kind;id:number;onNavigate:(kind:Kind,id:number)=>void;onClose:()=>void}){
+ const detail=useResource(s=>api<Detail>("db/detail",{profile,session,dataset:kind,id:String(id)},s),JSON.stringify([profile,session,kind,id]));
  const d=detail.data;const r=d?.record;
  const ref=useRef<HTMLElement>(null);
  useEffect(()=>ref.current?.scrollIntoView({block:"start"}),[kind,id]);
@@ -25,6 +28,13 @@ function Inspector({profile,kind,id,onNavigate,onClose}:{profile:string;kind:Kin
 }
 export function Databases(){
  const profiles=useResource(s=>api<Profile[]>("db/profiles",{},s),"db-profiles");
+ const catalog=useResource(s=>api<Catalog>("db/catalog",{},s),"db-catalog");
+ const [tenantSearch,setTenantSearch]=useState("");
+ const [managed,setManaged]=useState<Managed>();
+ const lease=useRef<Managed|undefined>(undefined);
+ const connection=useRef<AbortController|undefined>(undefined);
+ const [connecting,setConnecting]=useState(false);
+ const [connectError,setConnectError]=useState("");
  const [choice,setChoice]=useState("");
  const [active,setActive]=useState("");
  const [kind,setKind]=useState<Kind>("job-titles");
@@ -34,16 +44,45 @@ export function Databases(){
  const [selected,setSelected]=useState<{kind:Kind;id:number}>();
  const profile=profiles.data?.find(p=>p.id===active);
  const proposed=choice||profiles.data?.[0]?.id||"";
- const overview=useResource(s=>active?api<Overview>("db/overview",{profile:active},s):Promise.resolve(undefined),active);
- const ready=!!active&&overview.data?.readOnly===true&&!overview.error;
- const rows=useResource(s=>ready?api<Page>("db/records",{profile:active,dataset:kind,search:query,page:String(page)},s):Promise.resolve(undefined),JSON.stringify([active,ready,kind,query,page]));
- function connect(){setActive(proposed);setSelected(undefined);setSearch("");setQuery("");setPage(0);setKind("job-titles");overview.refresh();}
+ const isManaged=proposed.startsWith("managed:");
+ const selectedTenant=catalog.data?.tenants.find(t=>"managed:"+t.id===proposed);
+ const activeProfile=managed?.id??active;
+ const session=managed?.token;
+ const tenants=catalog.data?.tenants.filter(t=>t.label.toLowerCase().includes(tenantSearch.toLowerCase())||t.id.toLowerCase().includes(tenantSearch.toLowerCase()))??[];
+ async function release(){const s=lease.current;lease.current=undefined;if(s)await tenantAction("disconnect",{session:s.token}).catch(()=>{});}
+ useEffect(()=>()=>{connection.current?.abort();void release();},[]);
+ const overview=useResource(s=>activeProfile?api<Overview>("db/overview",{profile:activeProfile,session},s):Promise.resolve(undefined),JSON.stringify([activeProfile,session]));
+ const ready=!!activeProfile&&overview.data?.readOnly===true&&!overview.error;
+ const rows=useResource(s=>ready?api<Page>("db/records",{profile:activeProfile,session,dataset:kind,search:query,page:String(page)},s):Promise.resolve(undefined),JSON.stringify([activeProfile,session,ready,kind,query,page]));
+ function clearRecords(){setActive("");setManaged(undefined);setSelected(undefined);setSearch("");setQuery("");setPage(0);setKind("job-titles");}
+ function choose(id:string){setChoice(id);clearRecords();setConnectError("");void release();}
+ async function connect(){
+  if(connecting)return;
+  clearRecords();setConnectError("");setConnecting(true);
+  const c=new AbortController();connection.current=c;
+  try{
+   await release();
+   if(c.signal.aborted)return;
+   if(isManaged){
+    const value=await tenantAction<Managed>("connect",{id:selectedTenant!.id},c.signal);
+    if(c.signal.aborted){await tenantAction("disconnect",{session:value.token}).catch(()=>{});return;}
+    lease.current=value;setManaged(value);
+   }else setActive(proposed);
+   overview.refresh();
+  }catch(e){if(!c.signal.aborted)setConnectError(e instanceof Error?e.message:"Connection failed");}
+  finally{if(!c.signal.aborted)setConnecting(false);}
+ }
  function changeKind(k:Kind){setKind(k);setSearch("");setQuery("");setPage(0);setSelected(undefined);}
  return <section><p className="description">Inspect tenant data through an explicitly configured local PostgreSQL connection. No SQL editor or write operations.</p>
  <div className="panel">
-  <div className="toolbar wrap"><label>Tenant <select aria-label="Tenant" value={proposed} onChange={e=>{setChoice(e.target.value);setActive("");setSelected(undefined);}}>{!profiles.data?.length&&<option value="">No connections configured</option>}{profiles.data?.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label><div className="actions"><button className="primary" disabled={!proposed} onClick={connect}>Connect</button>{active&&<button onClick={()=>{setActive("");setSelected(undefined);}}>Disconnect</button>}</div></div>
+  <div className="toolbar wrap"><label>Tenant <select aria-label="Tenant" disabled={connecting} value={proposed} onChange={e=>choose(e.target.value)}>{!proposed&&<option value="">Select a tenant</option>}{profiles.data?.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}{catalog.data?.tenants.map(t=><option key={t.id} value={"managed:"+t.id} disabled={!t.available}>{t.label}{t.available?"":" — unavailable"}</option>)}</select></label><div className="actions"><button className="primary" disabled={!proposed||connecting||(isManaged&&!selectedTenant?.available)} onClick={()=>void connect()}>{connecting?"Connecting…":"Connect"}</button>{activeProfile&&<button onClick={()=>{clearRecords();void release();}}>Disconnect</button>}{connecting&&<button onClick={()=>{connection.current?.abort();setConnecting(false);void release();}}>Cancel</button>}</div></div>
+  {catalog.loading&&<p className="muted">Discovering tenants…</p>}
+  {catalog.error&&<p className="error" role="alert">{catalog.error} <button onClick={catalog.refresh}>Retry</button></p>}
+  {catalog.data?.enabled&&<div className="tenant-catalog"><div className="toolbar wrap"><input aria-label="Search tenants" placeholder="Search tenants…" value={tenantSearch} onChange={e=>setTenantSearch(e.target.value)}/><small>{tenants.length} tenants</small><button onClick={catalog.refresh}>Refresh catalog</button></div><div className="tenant-list">{tenants.map(t=><button type="button" className={proposed==="managed:"+t.id?"selected":""} key={t.id} disabled={connecting||!t.available} onClick={()=>choose("managed:"+t.id)}><span>{t.label}</span><small>{t.available?"Available":t.reason??"Unavailable"}</small></button>)}{!tenants.length&&<p className="muted">No matching tenants.</p>}</div></div>}
+  {connectError&&<p className="error" role="alert">{connectError}</p>}
   {profiles.error&&<p role="alert" className="error">{profiles.error}</p>}
-  {profiles.data?.length===0&&<div className="notice"><strong>Add a local database connection</strong><p>Start Explorer with EXPLORER_DATABASE_URL and EXPLORER_TENANT set. For multiple connections, use EXPLORER_DATABASES_JSON. For remote databases, open your authorized local tunnel first.</p><small>Credentials remain on the server. No database is queried until you click Connect.</small></div>}
+  {profiles.data?.length===0&&!catalog.data?.enabled&&!catalog.loading&&<div className="notice"><strong>No tenant provider installed</strong><p>Install your organization’s local tenant provider once, then reopen Explorer. Local PostgreSQL profiles remain supported.</p><small>Credentials remain on the server. No database is queried until you click Connect.</small></div>}
+  {managed&&<p className="muted">{managed.label} · {managed.database} · {ready?"Connected · Read only":overview.loading?"Checking connection…":"Connection unavailable"}</p>}
   {profile&&<p className="muted">{profile.label} · 127.0.0.1:{profile.port} / {profile.database} · {ready?"Connected · Read only":overview.loading?"Connecting…":"Not connected"}</p>}
   {overview.error&&<p role="alert" className="error">{overview.error}</p>}
  </div>
@@ -52,6 +91,6 @@ export function Databases(){
  <form className="toolbar wrap" onSubmit={e=>{e.preventDefault();setQuery(search.trim());setPage(0);setSelected(undefined);}}><input aria-label="Search records" placeholder={"Search "+label(kind).toLowerCase()+"…"} value={search} maxLength={160} onChange={e=>setSearch(e.target.value)}/><div className="actions"><button type="submit">Search</button>{query&&<button type="button" onClick={()=>{setSearch("");setQuery("");setPage(0);setSelected(undefined);}}>Clear</button>}</div></form>
  {rows.error&&<p role="alert" className="error">{rows.error}</p>}{rows.loading&&<p className="muted">Loading {label(kind).toLowerCase()}…</p>}
  {rows.data&&<><div className="table-scroll"><table><thead><tr><th>Name</th>{kind==="units"&&<th>Parent unit</th>}<th>{kind==="job-titles"?"Units":"Job titles"}</th><th>{kind==="job-titles"?"Status":"Type"}</th><th>Last updated</th></tr></thead><tbody>{rows.data.rows.map(r=><tr key={r.id} className={selected?.kind===kind&&selected.id===r.id?"selected":""}><td><button className="link" onClick={()=>setSelected({kind,id:r.id})}>{r.name}</button></td>{kind==="units"&&<td>{r.parent_name??"Root"}</td>}<td>{r.related_count??"—"}</td><td>{kind==="job-titles"?r.confirmed_at?"Confirmed":"Not confirmed":r.is_core_business?"Core business":"Unit"}</td><td>{dateLabel(r.updated_at)}</td></tr>)}</tbody></table></div>{!rows.data.rows.length&&<p className="empty">No records found.</p>}<div className="toolbar"><small>{rows.data.total.toLocaleString()} matching records · page {page+1}</small><div className="actions"><button disabled={page===0} onClick={()=>{setPage(n=>n-1);setSelected(undefined);}}>Previous</button><button disabled={(page+1)*50>=rows.data.total||page>=10000} onClick={()=>{setPage(n=>n+1);setSelected(undefined);}}>Next</button></div></div></>}
- </div>{selected&&<Inspector key={selected.kind+":"+selected.id} profile={active} kind={selected.kind} id={selected.id} onNavigate={(kind,id)=>setSelected({kind,id})} onClose={()=>setSelected(undefined)}/>}</>}
+ </div>{selected&&<Inspector key={selected.kind+":"+selected.id} profile={activeProfile} session={session} kind={selected.kind} id={selected.id} onNavigate={(kind,id)=>{setKind(kind);setSearch("");setQuery("");setPage(0);setSelected({kind,id});}} onClose={()=>setSelected(undefined)}/>}</>}
  </section>;
 }

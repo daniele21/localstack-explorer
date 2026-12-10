@@ -2,6 +2,7 @@ import express, { type Request, type Response, type NextFunction } from "express
 import { pipeline } from "node:stream/promises";
 import { createClients } from "./clients";
 import { createDatabaseBrowser,dataset } from "./database";
+import { createTenantProvider } from "./tenant-provider";
 import { isAllowedHost, type Config } from "./config";
 
 class BadRequest extends Error {}
@@ -11,9 +12,11 @@ function param(req: Request, name: string, required = true): string | undefined 
   if (typeof value !== "string" || (required && !value) || value.length > 8192) throw new BadRequest("Invalid " + name);
   return value;
 }
-export function createApp(config: Config, clients = createClients(config)) {
+export function createApp(config: Config, clients = createClients(config), provider = createTenantProvider()) {
   const app = express();
   const db=createDatabaseBrowser();
+  app.locals.shutdownTenantProvider=provider.shutdown;
+  function database(req:Request){const id=param(req,"profile")!,token=param(req,"session",false);return token?provider.browser(id,token):db;}
   app.disable("x-powered-by");
   app.use((req, res, next) => {
     const host = req.get("host");
@@ -24,16 +27,21 @@ export function createApp(config: Config, clients = createClients(config)) {
   const api = express.Router();
   api.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
-    if (req.method !== "GET") { res.status(405).json({ error: "Read-only API" }); return; }
+    const lifecycle=req.method==="POST"&&(req.path==="/db/connect"||req.path==="/db/disconnect");
+    if (req.method !== "GET"&&!lifecycle) { res.status(405).json({ error: "Read-only API" }); return; }
+    if(lifecycle&&(req.get("origin")!=="http://"+req.get("host")||req.get("x-explorer-intent")!=="tenant-session")){res.status(403).json({error:"Explicit same-origin connection required"});return;}
     // Reject cross-site subresource requests even without an Origin header.
     const site = req.get("sec-fetch-site");
     if (site && site !== "same-origin" && site !== "none") { res.status(403).json({ error: "Same-origin requests only" }); return; }
     next();
   });
   api.get("/db/profiles",(_req,res)=>{res.json(db.profiles());});
-  api.get("/db/overview",async(req,res)=>{res.json(await db.overview(param(req,"profile")!));});
-  api.get("/db/records",async(req,res)=>{res.json(await db.records(param(req,"profile")!,dataset(param(req,"dataset")!),param(req,"search",false)??"",param(req,"page",false)??"0"));});
-  api.get("/db/detail",async(req,res)=>{res.json(await db.detail(param(req,"profile")!,dataset(param(req,"dataset")!),param(req,"id")!));});
+  api.get("/db/catalog",async(req,res)=>{res.json(await provider.catalog(param(req,"refresh",false)==="1"));});
+  api.post("/db/connect",async(req,res)=>{const controller=new AbortController();res.once("close",()=>{if(!res.writableEnded)controller.abort();});res.json(await provider.connect(param(req,"id")!,controller.signal));});
+  api.post("/db/disconnect",async(req,res)=>{await provider.close(param(req,"session")!);res.json({closed:true});});
+  api.get("/db/overview",async(req,res)=>{res.json(await database(req).overview(param(req,"profile")!));});
+  api.get("/db/records",async(req,res)=>{res.json(await database(req).records(param(req,"profile")!,dataset(param(req,"dataset")!),param(req,"search",false)??"",param(req,"page",false)??"0"));});
+  api.get("/db/detail",async(req,res)=>{res.json(await database(req).detail(param(req,"profile")!,dataset(param(req,"dataset")!),param(req,"id")!));});
   api.get("/health", async (_req, res) => { res.json({ endpoint: config.endpoint, region: config.region, health: await clients.health() }); });
   api.get("/s3/buckets", async (_req, res) => { res.json(await clients.buckets()); });
   api.get("/s3/objects", async (req, res) => { res.json(await clients.objects(param(req,"bucket")!, param(req,"prefix",false) ?? "", param(req,"token",false))); });

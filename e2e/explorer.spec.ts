@@ -120,6 +120,7 @@ test("database profiles require explicit connect and switch without retaining pr
  let requested:string[]=[];
  await page.route("**/api/db/**",async route=>{
   const u=new URL(route.request().url()),id=u.searchParams.get("profile"),dataset=u.searchParams.get("dataset");
+  if(u.pathname.endsWith("/catalog"))return route.fulfill({json:{enabled:false,tenants:[]}});
   if(u.pathname.endsWith("/profiles"))return route.fulfill({json:[{id:"a",label:"Tenant A",port:5433,database:"a"},{id:"b",label:"Tenant B",port:15432,database:"b"}]});
   requested.push(id??"");
   if(u.pathname.endsWith("/overview"))return route.fulfill({json:{database:id,readOnly:true,jobTitles:1,units:1}});
@@ -139,4 +140,32 @@ test("database profiles require explicit connect and switch without retaining pr
  await page.getByRole("button",{name:"Connect",exact:true}).click();
  await expect(page.getByRole("button",{name:"Software Engineer",exact:true})).toBeVisible();
  expect(requested).toContain("a");expect(requested).toContain("b");
+});
+
+test("managed catalog search, explicit connection, tenant switching and disconnect",async({page})=>{
+ const requests:string[]=[];
+ await page.route("**/api/db/**",async route=>{
+  const u=new URL(route.request().url()),id=u.searchParams.get("id"),profile=u.searchParams.get("profile"),session=u.searchParams.get("session");
+  if(u.pathname.endsWith("/profiles"))return route.fulfill({json:[]});
+  if(u.pathname.endsWith("/catalog"))return route.fulfill({json:{enabled:true,tenants:[{id:"a",label:"Alpha",available:true},{id:"b",label:"Beta",available:true},{id:"c",label:"Unavailable",available:false}]}});
+  if(u.pathname.endsWith("/connect")){expect(route.request().method()).toBe("POST");requests.push("connect:"+id);return route.fulfill({json:{id,label:id==="a"?"Alpha":"Beta",token:"token-"+id,database:"db"}});}
+  if(u.pathname.endsWith("/disconnect")){requests.push("disconnect:"+session);return route.fulfill({json:{closed:true}});}
+  expect(session).toBe("token-"+profile);
+  if(u.pathname.endsWith("/overview"))return route.fulfill({json:{database:"db",readOnly:true,jobTitles:1,units:1}});
+  if(u.pathname.endsWith("/records"))return route.fulfill({json:{total:1,rows:[{id:1,name:profile==="a"?"Alpha role":"Beta role"}]}});
+  return route.fulfill({status:404,json:{error:"Unknown route"}});
+ });
+ await page.goto("/#tab=databases");
+ await page.getByRole("textbox",{name:"Search tenants"}).fill("Alpha");
+ await page.getByRole("button",{name:"Alpha Available"}).click();
+ expect(requests).toEqual([]);
+ await page.getByRole("button",{name:"Connect",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Alpha role",exact:true})).toBeVisible();
+ await page.getByRole("textbox",{name:"Search tenants"}).fill("Beta");
+ await page.getByRole("button",{name:"Beta Available"}).click();
+ await expect(page.getByRole("button",{name:"Alpha role",exact:true})).toHaveCount(0);
+ await page.getByRole("button",{name:"Connect",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Beta role",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Disconnect",exact:true}).click();
+ await expect.poll(()=>requests).toEqual(["connect:a","disconnect:token-a","connect:b","disconnect:token-b"]);
 });

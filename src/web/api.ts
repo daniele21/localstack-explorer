@@ -24,3 +24,8 @@ export function dateLabel(s?: string) {
   if(Number.isNaN(d.getTime()))return s;
   return new Intl.DateTimeFormat("en-GB",{year:"numeric",month:"short",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23",timeZoneName:"short"}).format(d);
 }
+
+export async function tenantAction<T>(path:"connect"|"disconnect",params:Record<string,string>,signal?:AbortSignal):Promise<T>{
+ const r=await fetch(apiUrl("db/"+path,params),{method:"POST",headers:{"X-Explorer-Intent":"tenant-session"},cache:"no-store",signal,keepalive:path==="disconnect"});
+ const data=await r.json();if(!r.ok)throw Error(data.error??"Tenant connection failed");return data as T;
+}
