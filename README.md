@@ -268,3 +268,5 @@ The export contains exactly NomeAzienda, Unita, JobTitle. NomeAzienda is the app
 ### Tenant access qualification
 
 Unavailable tenants can be selected for an explicit metadata-only check, not connected. The installed provider must implement `inspect <id>` and return a fixed, sanitized report with `connectAllowed:false`. The app caches successful reports for 15 minutes per tenant, deduplicates identical checks, and allows one uncached inspection at a time with no active managed connection. No automatic checks or enablement; the runtime gate is separate. Provider-specific metadata requests may incur marginal API costs. A pass in the report is limited to the named metadata check, not proof of least privilege or rollout approval.
+
+A provider can report a matching Platform NAT route and RDS ingress. This is metadata evidence only, not verified reachability or permission to connect. The connection gate is unchanged.
