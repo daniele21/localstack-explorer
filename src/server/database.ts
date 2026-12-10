@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import {collectAssociations,associationsCSV} from "./association-export";
 import {createReadActivity,countResultRows,type ReadOperation} from "./read-activity";
 import { promisify } from "node:util";
 import { statSync } from "node:fs";
@@ -80,12 +81,16 @@ export function managedDetailSQL(kind:Dataset,rawId:string){
   .replace(/LIMIT 200/g,"LIMIT 51")
   .replace(kind==="job-titles"?`(SELECT count(*) FROM ${links} l WHERE l.job_title_id=${id})`:`(SELECT count(*) FROM ${links} l JOIN ${titles} j ON j.id=l.job_title_id AND j.deleted_at IS NULL WHERE l.unit_id=${id})`,"null");
 }
+export function managedAssociationsSQL(page:string){
+ const offset=boundedInt(page,MANAGED_MAX_PAGE)*PAGE;
+ return `SELECT json_build_object('rows',coalesce(json_agg(x ORDER BY x."unitId",x."jobId"),'[]'::json)) FROM (SELECT u.id AS "unitId",j.id AS "jobId",u.name AS unit,j.name AS job FROM ${links} l JOIN ${units} u ON u.id=l.unit_id JOIN ${titles} j ON j.id=l.job_title_id WHERE j.deleted_at IS NULL ORDER BY l.unit_id,l.job_title_id LIMIT 51 OFFSET ${offset}) x`;
+}
 export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env.EXPLORER_PSQL??"psql",strict=false){
  let tail:Promise<unknown>=Promise.resolve(),pending=0,used=0;
  const controller=new AbortController();
  const activity=createReadActivity();
  // One browser per managed lease. At most 60 admitted reads, each capped at 512 KiB stdout.
- const cache=new Map<string,{value:any;bytes:number}>();
+ const cache=new Map<string,{value:any;bytes:number;id:string;operation:ReadOperation}>();
  const inFlight=new Map<string,Promise<any>>();
  let cacheBytes=0,cacheHits=0,coalesced=0;
  function guarded(id:string,sql:string,operation:ReadOperation){
@@ -108,7 +113,7 @@ export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env
     let size=0;
     const value=await run(id,sql,(result,bytes)=>{size=bytes;activity.finish(operation,"completed",Math.round(performance.now()-start),countResultRows(result),bytes);});
     controller.signal.throwIfAborted();
-    if(cache.size<60&&cacheBytes+size<=32*1024*1024){cache.set(key,{value,bytes:size});cacheBytes+=size;}
+    if(cache.size<60&&cacheBytes+size<=32*1024*1024){cache.set(key,{value,bytes:size,id,operation});cacheBytes+=size;}
     return value;
    }
    catch(error){activity.finish(operation,controller.signal.aborted?"cancelled":"failed",Math.round(performance.now()-start));throw error;}
@@ -146,6 +151,8 @@ export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env
   overview:(id:string)=>guarded(id,strict?managedOverviewSQL:overviewSQL,"overview"),
   records:async(id:string,kind:Dataset,query:string,page:string)=>{const result=await guarded(id,strict?managedRecordsSQL(kind,query,page):recordsSQL(kind,query,page),kind==="job-titles"?"job-titles-page":"units-page");return strict?{rows:result.rows.slice(0,PAGE),hasMore:result.rows.length>PAGE&&Number(page)<MANAGED_MAX_PAGE}:result;},
   detail:async(id:string,kind:Dataset,record:string)=>{const result=await guarded(id,strict?managedDetailSQL(kind,record):detailSQL(kind,record),kind==="job-titles"?"job-title-detail":"unit-detail");return strict?{...result,relatedMore:result.related.length>PAGE,related:result.related.slice(0,PAGE),childrenMore:(result.children?.length??0)>PAGE,children:result.children?.slice(0,PAGE)}:result;},
+  associations:async(id:string,page:string)=>{if(!strict)throw Error("Managed session required.");const result=await guarded(id,managedAssociationsSQL(page),"associations-page");return {rows:result.rows.slice(0,PAGE),hasMore:result.rows.length>PAGE&&Number(page)<MANAGED_MAX_PAGE,limitReached:result.rows.length>PAGE&&Number(page)===MANAGED_MAX_PAGE};},
+  exportAssociations:(id:string)=>{if(!strict||controller.signal.aborted)throw Error("Active managed session required.");const p=profiles.find(x=>x.id===id);if(!p)throw Error("Unknown profile");const rows=collectAssociations([...cache.values()].filter(e=>e.id===id));return {count:rows.length,csv:associationsCSV(p.label,rows)};},
   shutdown:async()=>{controller.abort();cache.clear();cacheBytes=0;inFlight.clear();await tail;},
   usage:()=>({queries:used,maxQueries:60,pending,cacheHits,coalesced,cacheEntries:cache.size,cacheBytes,...activity.snapshot()})
  };
