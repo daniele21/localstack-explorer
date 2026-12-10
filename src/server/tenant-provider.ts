@@ -7,14 +7,28 @@ import { join,isAbsolute } from "node:path";
 import { createDatabaseBrowser,verifiedManagedProfile } from "./database";
 const exec=promisify(execFile);
 const validId=(x:unknown):x is string=>typeof x==="string"&&/^[a-zA-Z0-9_-]{1,60}$/.test(x);
-export type CatalogTenant={id:string;label:string;available:boolean;reason?:string};
+export type CatalogTenant={id:string;label:string;available:boolean;reason?:string;mode?:"platform"|"dedicated"};
 export function parseCatalog(value:unknown):CatalogTenant[]{
  if(!Array.isArray(value)||value.length>1000)throw Error("Invalid tenant provider catalog");
  const seen=new Set<string>();
  return value.map(v=>{
   if(!v||typeof v!=="object"||!validId(v.id)||seen.has(v.id)||typeof v.label!=="string"||!v.label.trim()||v.label.length>120||typeof v.available!=="boolean")throw Error("Invalid tenant provider entry");
-  seen.add(v.id);return {id:v.id,label:v.label,available:v.available,...(typeof v.reason==="string"?{reason:v.reason.slice(0,200)}:{})};
+  seen.add(v.id);return {id:v.id,label:v.label,available:v.available,...(v.mode==="platform"||v.mode==="dedicated"?{mode:v.mode}:{}),...(typeof v.reason==="string"?{reason:v.reason.slice(0,200)}:{})};
  }).sort((a,b)=>a.label.localeCompare(b.label));
+}
+const checkIds=["profile","identity","rds","reader","ca","transport","iam","postgres","approval"] as const;
+const checkMessages:Record<string,string[]>={profile:["Local profile found","Local profile missing"],identity:["Account matches catalog","Account mismatch","Skipped: profile unavailable"],rds:["Existing RDS instance available","RDS unavailable or endpoint unsupported","Skipped: account identity not verified"],reader:["Reader secret metadata found; contents and role not verified","Expected reader secret not found or scheduled for deletion","Skipped: account identity not verified"],ca:["Local CA bundle presence only; TLS handshake not attempted"],transport:["Platform transport not qualified; no tunnel attempted","Approved transport requires separate review; no tunnel attempted"],iam:["Effective IAM privileges not verified"],postgres:["Role privileges and TLS handshake not verified; no database connection attempted"],approval:["Local configuration exists; not a rollout approval","No local reader policy configured"]};
+export function parseAccessReport(value:unknown,id:string){
+ const v=value as Record<string,any>|null;
+ if(!v||v.id!==id||!["platform","dedicated"].includes(v.mode)||v.connectAllowed!==false||!Number.isSafeInteger(v.checkedAt)||!Array.isArray(v.checks)||v.checks.length!==checkIds.length)throw Error("Invalid qualification report");
+ const checks=checkIds.map(key=>{
+  const c=v.checks.filter((x:any)=>x?.id===key);
+  if(c.length!==1||!["pass","blocked","unknown"].includes(c[0].status))throw Error("Invalid qualification check");
+  const x=c[0];
+  const message=checkMessages[key]?.includes(x.message)?x.message:"Metadata check unavailable or not permitted";
+  return {id:key,status:x.status as "pass"|"blocked"|"unknown",message};
+ });
+ return {id,mode:v.mode as "platform"|"dedicated",checkedAt:v.checkedAt as number,connectAllowed:false as const,checks};
 }
 export function providerPath(env=process.env){
  const preferred=join(homedir(),".config","infralens","tenant-provider");
@@ -44,6 +58,8 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
  let catalogPromise:Promise<CatalogTenant[]>|undefined;
  const ttl=2*60_000;
  let closing:Promise<void>|undefined;
+ const accessCache=new Map<string,{at:number;report:ReturnType<typeof parseAccessReport>}>();
+ let inspection:{id:string;promise:Promise<ReturnType<typeof parseAccessReport>>}|undefined;
  function touch(s:Session){
   clearTimeout(s.timer);
   s.idleDeadline=Math.min(s.deadline,Date.now()+ttl);
@@ -61,6 +77,24 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
   })();
   try{return await catalogPromise;}finally{catalogPromise=undefined;}
  }
+ async function inspect(id:string){
+  if(!path||!validId(id))throw Error("Unknown tenant provider or tenant");
+  const cached=accessCache.get(id);
+  if(cached&&Date.now()-cached.at<15*60_000)return cached.report;
+  if(inspection){if(inspection.id===id)return inspection.promise;throw Error("Another tenant check is running.");}
+  if(busy||current||closing)throw Error("Disconnect the active tenant before running access checks.");
+  const promise=(async()=>{
+   if(!(await list()).some(t=>t.id===id))throw Error("Unknown tenant in catalog");
+   try{
+    const {stdout}=await exec(path,["inspect",id],{timeout:90000,maxBuffer:16384,windowsHide:true});
+    const report=parseAccessReport(JSON.parse(stdout),id);
+    if(accessCache.size>=100)accessCache.delete(accessCache.keys().next().value!);
+    accessCache.set(id,{at:Date.now(),report});return report;
+   }catch{throw Error("Access checks unavailable. Update the provider and check AWS login.");}
+  })();
+  inspection={id,promise};
+  try{return await promise;}finally{inspection=undefined;}
+ }
  async function close(token?:string){
   if(closing)await closing;
   if(!current||token&&token!==current.token)return;
@@ -70,7 +104,7 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
  }
  async function connect(id:string,signal?:AbortSignal){
   if(!path||!validId(id))throw Error("Unknown tenant provider or tenant");
-  if(busy)throw Error("Another tenant connection is changing. Try again.");
+  if(busy||inspection)throw Error("Another tenant connection or check is running. Try again.");
   busy=true;
   let child:ChildProcess|undefined;
   try{
@@ -123,6 +157,6 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
   // Pure in-memory snapshot: no touch(), no provider command and no query.
   return {active:true as const,startedAt:s.startedAt,idleDeadline:s.idleDeadline,deadline:s.deadline,tlsVerified:true,readOnlyVerified:true,usage:s.browser.usage()};
  }
- return {activity,catalog:async(force=false)=>({enabled:!!path,tenants:await list(force)}),connect,close,browser,
+ return {activity,inspect,catalog:async(force=false)=>({enabled:!!path,tenants:await list(force)}),connect,close,browser,
   shutdown:async()=>{if(pending)await stopChild(pending);await close();}};
 }

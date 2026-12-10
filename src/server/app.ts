@@ -27,7 +27,7 @@ export function createApp(config: Config, clients = createClients(config), provi
   const api = express.Router();
   api.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
-    const lifecycle=req.method==="POST"&&(req.path==="/db/connect"||req.path==="/db/disconnect");
+    const lifecycle=req.method==="POST"&&(req.path==="/db/connect"||req.path==="/db/disconnect"||req.path==="/db/inspect");
     if (req.method !== "GET"&&!lifecycle) { res.status(405).json({ error: "Read-only API" }); return; }
     if(lifecycle&&(req.get("origin")!=="http://"+req.get("host")||req.get("x-explorer-intent")!=="tenant-session")){res.status(403).json({error:"Explicit same-origin connection required"});return;}
     // Reject cross-site subresource requests even without an Origin header.
@@ -37,6 +37,7 @@ export function createApp(config: Config, clients = createClients(config), provi
   });
   api.get("/db/profiles",(_req,res)=>{res.json(db.profiles());});
   api.get("/db/catalog",async(req,res)=>{res.json(await provider.catalog(param(req,"refresh",false)==="1"));});
+  api.post("/db/inspect",async(req,res)=>{res.json(await provider.inspect(param(req,"id")!));});
   api.post("/db/connect",async(req,res)=>{const controller=new AbortController();res.once("close",()=>{if(!res.writableEnded)controller.abort();});res.json(await provider.connect(param(req,"id")!,controller.signal));});
   api.post("/db/disconnect",async(req,res)=>{await provider.close(param(req,"session")!);res.json({closed:true});});
   api.get("/db/associations",async(req,res)=>{

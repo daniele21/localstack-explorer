@@ -1,11 +1,12 @@
 import {useState,useEffect,useRef} from "react";
 import {api,dateLabel,tenantAction} from "./api";
+import {TenantAccessCheck} from "./tenant-access-check";
 import {useResource} from "./useResource";
 import {SecurityActivity} from "./security-activity";
 import {AssociationExport} from "./association-export";
 type Profile={id:string;label:string;port:number;database:string;sslmode:string};
 type Kind="job-titles"|"units";
-type Tenant={id:string;label:string;available:boolean;reason?:string};
+type Tenant={id:string;label:string;available:boolean;reason?:string;mode?:"platform"|"dedicated"};
 type Catalog={enabled:boolean;tenants:Tenant[]};
 type Managed={id:string;label:string;token:string;database:string};
 type RecordRow={id:number;name:string;customer_id?:string;parent_id?:number;parent_name?:string;category_id?:number;is_core_business?:boolean;created_at?:string;updated_at?:string;confirmed_at?:string;related_count?:number};
@@ -77,10 +78,11 @@ export function Databases(){
  function changeKind(k:Kind){setKind(k);setSearch("");setQuery("");setPage(0);setSelected(undefined);}
  return <section><p className="description">Explore local PostgreSQL or authorized remote tenants. Select a connection, then browse read-only records.</p>
  <div className="panel">
-  <div className="toolbar wrap"><label>Tenant <select aria-label="Tenant" disabled={connecting} value={proposed} onChange={e=>choose(e.target.value)}>{!proposed&&<option value="">Select a tenant</option>}{!!profiles.data?.length&&<optgroup label="Configured connections">{profiles.data.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</optgroup>}{!!catalog.data?.tenants.length&&<optgroup label="Managed tenants">{catalog.data.tenants.map(t=><option key={t.id} value={"managed:"+t.id} disabled={!t.available}>{t.label}{t.available?"":" — unavailable"}</option>)}</optgroup>}</select></label><div className="actions"><button className="primary" disabled={!proposed||connecting||(isManaged&&!selectedTenant?.available)} onClick={()=>void connect()}>{connecting?"Connecting…":"Connect"}</button>{activeProfile&&<button onClick={()=>{clearRecords();void release();}}>Disconnect</button>}{connecting&&<button onClick={()=>{connection.current?.abort();setConnecting(false);void release();}}>Cancel</button>}</div></div>
+  <div className="toolbar wrap"><label>Tenant <select aria-label="Tenant" disabled={connecting} value={proposed} onChange={e=>choose(e.target.value)}>{!proposed&&<option value="">Select a tenant</option>}{!!profiles.data?.length&&<optgroup label="Configured connections">{profiles.data.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</optgroup>}{!!catalog.data?.tenants.length&&<optgroup label="Managed tenants">{catalog.data.tenants.map(t=><option key={t.id} value={"managed:"+t.id}>{t.label}{t.available?"":" — unavailable"}</option>)}</optgroup>}</select></label><div className="actions"><button className="primary" disabled={!proposed||connecting||(isManaged&&!selectedTenant?.available)} onClick={()=>void connect()}>{connecting?"Connecting…":"Connect"}</button>{activeProfile&&<button onClick={()=>{clearRecords();void release();}}>Disconnect</button>}{connecting&&<button onClick={()=>{connection.current?.abort();setConnecting(false);void release();}}>Cancel</button>}</div></div>
   {catalog.loading&&<p className="muted">Discovering tenants…</p>}
   {catalog.error&&<p className="error" role="alert">{catalog.error} <button onClick={catalog.refresh}>Retry</button></p>}
-  {catalog.data?.enabled&&<div className="tenant-catalog"><div className="toolbar wrap"><input aria-label="Search tenants" placeholder="Search tenants…" value={tenantSearch} onChange={e=>setTenantSearch(e.target.value)}/><small>{tenants.length} tenants</small><button onClick={catalog.refresh}>Refresh catalog</button></div><div className="tenant-list">{tenants.map(t=><button type="button" className={proposed==="managed:"+t.id?"selected":""} key={t.id} disabled={connecting||!t.available} onClick={()=>choose("managed:"+t.id)}><span>{t.label}</span><small>{t.available?"Available":t.reason??"Unavailable"}</small></button>)}{!tenants.length&&<p className="muted">No matching tenants.</p>}</div></div>}
+  {catalog.data?.enabled&&<div className="tenant-catalog"><div className="toolbar wrap"><input aria-label="Search tenants" placeholder="Search tenants…" value={tenantSearch} onChange={e=>setTenantSearch(e.target.value)}/><small>{tenants.length} tenants</small><button onClick={catalog.refresh}>Refresh catalog</button></div><div className="tenant-list">{tenants.map(t=><button type="button" className={proposed==="managed:"+t.id?"selected":""} key={t.id} disabled={connecting} onClick={()=>choose("managed:"+t.id)}><span>{t.label}</span><small>{t.available?"Available":t.reason??"Unavailable"}</small></button>)}{!tenants.length&&<p className="muted">No matching tenants.</p>}</div></div>}
+  {selectedTenant&&!selectedTenant.available&&<TenantAccessCheck key={selectedTenant.id} tenant={selectedTenant}/>}
   {connectError&&<p className="error" role="alert">{connectError}</p>}
   {profiles.error&&<p role="alert" className="error">{profiles.error}</p>}
   {profiles.data?.length===0&&!catalog.data?.enabled&&!catalog.loading&&<div className="notice"><strong>No tenant provider installed</strong><p>Install your organization’s local tenant provider once, then reopen Explorer. Local PostgreSQL profiles remain supported.</p><small>Credentials remain on the server. No database is queried until you click Connect.</small></div>}

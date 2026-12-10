@@ -174,3 +174,21 @@ test("managed catalog search, explicit connection, tenant switching and disconne
  await page.getByRole("button",{name:"Disconnect",exact:true}).click();
  await expect.poll(()=>requests).toEqual(["connect:a","disconnect:token-a","connect:b","disconnect:token-b"]);
 });
+
+test("blocked tenant can be selected for explicit metadata checks but never connected",async({page})=>{
+ let inspections=0,connects=0;
+ await page.route("**/api/db/**",async route=>{
+  const u=new URL(route.request().url());
+  if(u.pathname.endsWith("/profiles"))return route.fulfill({json:[]});
+  if(u.pathname.endsWith("/catalog"))return route.fulfill({json:{enabled:true,tenants:[{id:"candidate",label:"Candidate",available:false,mode:"platform",reason:"Not approved"}]}});
+  if(u.pathname.endsWith("/inspect")){inspections++;expect(route.request().method()).toBe("POST");return route.fulfill({json:{id:"candidate",mode:"platform",checkedAt:Date.now(),connectAllowed:false,checks:[{id:"transport",status:"blocked",message:"Platform transport not qualified; no tunnel attempted"}]}});}
+  if(u.pathname.endsWith("/connect"))connects++;
+  return route.fulfill({status:404,json:{error:"Unknown route"}});
+ });
+ await page.goto("/#tab=databases");
+ await page.getByRole("button",{name:"Candidate Not approved"}).click();
+ await expect(page.getByRole("button",{name:"Connect",exact:true})).toBeDisabled();expect(inspections).toBe(0);
+ await page.getByRole("button",{name:"Run access checks"}).click();
+ await expect(page.getByText("Platform transport not qualified; no tunnel attempted")).toBeVisible();
+ expect(inspections).toBe(1);expect(connects).toBe(0);
+});
