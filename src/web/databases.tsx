@@ -15,7 +15,7 @@ function Inspector({profile,session,kind,id,onNavigate,onClose}:{profile:string;
  const detail=useResource(s=>api<Detail>("db/detail",{profile,session,dataset:kind,id:String(id)},s),JSON.stringify([profile,session,kind,id]));
  const d=detail.data;const r=d?.record;
  const ref=useRef<HTMLElement>(null);
- useEffect(()=>ref.current?.scrollIntoView({block:"start"}),[kind,id]);
+ useEffect(()=>{ref.current?.scrollIntoView({block:"start"});},[kind,id]);
  return <section ref={ref} className="panel detail"><div className="toolbar"><div><div className="eyebrow">{kind==="job-titles"?"JOB TITLE":"ORGANIZATIONAL UNIT"}</div><h2>{r?.name??"Record "+id}</h2></div><button onClick={onClose}>Close</button></div>
  {detail.loading&&<p>Loading record…</p>}{detail.error&&<p role="alert" className="error">{detail.error}</p>}{d&&!r&&<p className="empty">Record not found.</p>}
  {r&&<><dl className="context-grid"><div><dt>Created</dt><dd>{dateLabel(r.created_at)}</dd></div><div><dt>Last updated</dt><dd>{dateLabel(r.updated_at)}</dd></div>{kind==="job-titles"?<div><dt>Confirmed</dt><dd>{r.confirmed_at?dateLabel(r.confirmed_at):"Not confirmed"}</dd></div>:<div><dt>Parent unit</dt><dd>{r.parent_id!=null?<button className="link" onClick={()=>onNavigate("units",r.parent_id!)}>{r.parent_name??r.parent_id}</button>:"Root unit"}</dd></div>}</dl>

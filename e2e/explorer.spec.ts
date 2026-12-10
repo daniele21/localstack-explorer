@@ -118,6 +118,7 @@ test("activity is the default and folder dates are derived from object listings"
 
 test("database profiles require explicit connect and switch without retaining prior tenant records",async({page})=>{
  let requested:string[]=[];
+ const pageErrors:string[]=[];page.on("pageerror",error=>pageErrors.push(error.message));
  await page.route("**/api/db/**",async route=>{
   const u=new URL(route.request().url()),id=u.searchParams.get("profile"),dataset=u.searchParams.get("dataset");
   if(u.pathname.endsWith("/catalog"))return route.fulfill({json:{enabled:false,tenants:[]}});
@@ -139,7 +140,7 @@ test("database profiles require explicit connect and switch without retaining pr
  await expect(page.getByRole("button",{name:"Data Scientist",exact:true})).toHaveCount(0);
  await page.getByRole("button",{name:"Connect",exact:true}).click();
  await expect(page.getByRole("button",{name:"Software Engineer",exact:true})).toBeVisible();
- expect(requested).toContain("a");expect(requested).toContain("b");
+ expect(requested).toContain("a");expect(requested).toContain("b");expect(pageErrors).toEqual([]);
 });
 
 test("managed catalog search, explicit connection, tenant switching and disconnect",async({page})=>{
