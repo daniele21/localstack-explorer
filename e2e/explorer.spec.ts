@@ -152,7 +152,7 @@ test("managed catalog search, explicit connection, tenant switching and disconne
   if(u.pathname.endsWith("/connect")){expect(route.request().method()).toBe("POST");requests.push("connect:"+id);return route.fulfill({json:{id,label:id==="a"?"Alpha":"Beta",token:"token-"+id,database:"db"}});}
   if(u.pathname.endsWith("/disconnect")){requests.push("disconnect:"+session);return route.fulfill({json:{closed:true}});}
   expect(session).toBe("token-"+profile);
-  if(u.pathname.endsWith("/activity"))return route.fulfill({json:{active:true,startedAt:Date.now(),idleDeadline:Date.now()+120000,deadline:Date.now()+900000,tlsVerified:true,readOnlyVerified:true,usage:{queries:2,maxQueries:60,pending:0,started:2,completed:2,failed:0,cancelled:0,blocked:0,rows:1,bytes:100,durationMs:10,events:[]}}});
+  if(u.pathname.endsWith("/activity"))return route.fulfill({json:{active:true,startedAt:Date.now(),idleDeadline:Date.now()+120000,deadline:Date.now()+900000,tlsVerified:true,readOnlyVerified:true,connectionTiming:{totalMs:3200,catalogMs:1,overviewMs:400,transportMs:1500,topologyCacheHit:true},usage:{queries:2,maxQueries:60,pending:0,started:2,completed:2,failed:0,cancelled:0,blocked:0,rows:1,bytes:100,durationMs:10,events:[]}}});
   if(u.pathname.endsWith("/overview"))return route.fulfill({json:{database:"db",readOnly:true,jobTitles:1,units:1}});
   if(u.pathname.endsWith("/records"))return route.fulfill({json:{total:1,rows:[{id:1,name:profile==="a"?"Alpha role":"Beta role"}]}});
   return route.fulfill({status:404,json:{error:"Unknown route"}});
@@ -165,6 +165,8 @@ test("managed catalog search, explicit connection, tenant switching and disconne
  await expect(page.getByRole("button",{name:"Alpha role",exact:true})).toBeVisible();
  await expect(page.getByRole("heading",{name:"Security & Activity"})).toBeVisible();
  await expect(page.getByText("2 / 60",{exact:true})).toBeVisible();
+ await expect(page.getByText("Connection timing · 3.2 s")).toBeVisible();
+ await expect(page.getByText("Topology cache",{exact:false})).toContainText("Hit");
  await page.getByRole("button",{name:"Refresh activity"}).click();
  await page.getByRole("textbox",{name:"Search tenants"}).fill("Beta");
  await page.getByRole("button",{name:"Beta Available"}).click();

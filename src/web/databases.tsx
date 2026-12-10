@@ -38,6 +38,8 @@ export function Databases(){
  const lease=useRef<Managed|undefined>(undefined);
  const connection=useRef<AbortController|undefined>(undefined);
  const [connecting,setConnecting]=useState(false);
+ const [connectingSeconds,setConnectingSeconds]=useState(0);
+ useEffect(()=>{if(!connecting)return;const start=performance.now();setConnectingSeconds(0);const timer=setInterval(()=>setConnectingSeconds(Math.floor((performance.now()-start)/1000)),250);return()=>clearInterval(timer);},[connecting]);
  const [applicationAcknowledged,setApplicationAcknowledged]=useState(false);
  const [connectError,setConnectError]=useState("");
  const [choice,setChoice]=useState("");
@@ -83,6 +85,7 @@ export function Databases(){
  return <section><p className="description">Explore local PostgreSQL or authorized remote tenants. Select a connection, then browse read-only records.</p>
  <div className="panel">
   <div className="toolbar wrap"><label>Tenant <select aria-label="Tenant" disabled={connecting} value={proposed} onChange={e=>choose(e.target.value)}>{!proposed&&<option value="">Select a tenant</option>}{!!profiles.data?.length&&<optgroup label="Configured connections">{profiles.data.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</optgroup>}{!!catalog.data?.tenants.length&&<optgroup label="Managed tenants">{catalog.data.tenants.map(t=><option key={t.id} value={"managed:"+t.id}>{t.label}{t.available?"":" — unavailable"}</option>)}</optgroup>}</select></label><div className="actions"><button className="primary" disabled={!proposed||connecting||(isManaged&&!selectedTenant?.available)||(applicationMode&&!applicationAcknowledged)} onClick={()=>void connect()}>{connecting?"Connecting…":"Connect"}</button>{activeProfile&&<button onClick={()=>{clearRecords();void release();}}>Disconnect</button>}{connecting&&<button onClick={()=>{connection.current?.abort();setConnecting(false);void release();}}>Cancel</button>}</div></div>
+  {connecting&&isManaged&&<p role="status" className="muted">Opening authorized SSM connection and verifying TLS · {connectingSeconds}s elapsed</p>}
   {catalog.loading&&<p className="muted">Discovering tenants…</p>}
   {catalog.error&&<p className="error" role="alert">{catalog.error} <button onClick={catalog.refresh}>Retry</button></p>}
   {catalog.data?.enabled&&<div className="tenant-catalog"><div className="toolbar wrap"><input aria-label="Search tenants" placeholder="Search tenants…" value={tenantSearch} onChange={e=>setTenantSearch(e.target.value)}/><small>{tenants.length} tenants</small><button onClick={catalog.refresh}>Refresh catalog</button></div><div className="tenant-list">{tenants.map(t=><button type="button" className={proposed==="managed:"+t.id?"selected":""} key={t.id} disabled={connecting} onClick={()=>choose("managed:"+t.id)}><span>{t.label}</span><small>{t.available?"Available":t.reason??"Unavailable"}</small></button>)}{!tenants.length&&<p className="muted">No matching tenants.</p>}</div></div>}

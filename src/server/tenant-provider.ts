@@ -50,7 +50,17 @@ async function stopChild(c:ChildProcess){
   timer=setTimeout(()=>{if(isAlive(c))c.kill("SIGTERM");timer=setTimeout(()=>{if(isAlive(c))c.kill("SIGKILL");done();},3000);},5000);
  });
 }
-type Session={id:string;authMode:AuthMode;token:string;child:ChildProcess;browser:ReturnType<typeof createDatabaseBrowser>;timer?:ReturnType<typeof setTimeout>;deadline:number;startedAt:number;idleDeadline:number};
+const timingKeys=["discoveryMs","identityMs","transportMs","credentialMs","preflightMs","providerTotalMs"] as const;
+export type ProviderTiming=Partial<Record<typeof timingKeys[number],number>>;
+export function parseProviderTiming(value:unknown):ProviderTiming{
+ const out:ProviderTiming={};
+ if(!value||typeof value!=="object")return out;
+ const v=value as Record<string,unknown>;
+ for(const key of timingKeys){const n=v[key];if(typeof n==="number"&&Number.isFinite(n)&&n>=0&&n<=180000)out[key]=Math.round(n);}
+ return out;
+}
+type ConnectionTiming=ProviderTiming&{catalogMs:number;overviewMs:number;totalMs:number;topologyCacheHit?:boolean};
+type Session={id:string;authMode:AuthMode;connectionTiming:ConnectionTiming;token:string;child:ChildProcess;browser:ReturnType<typeof createDatabaseBrowser>;timer?:ReturnType<typeof setTimeout>;deadline:number;startedAt:number;idleDeadline:number};
 export function createTenantProvider(path=providerPath(),binary=process.env.EXPLORER_PSQL??"psql"){
  let current:Session|undefined;
  let pending:ChildProcess|undefined;
@@ -108,9 +118,12 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
   if(!path||!validId(id))throw Error("Unknown tenant provider or tenant");
   if(busy||inspection)throw Error("Another tenant connection or check is running. Try again.");
   busy=true;
+  const started=performance.now();
   let child:ChildProcess|undefined;
   try{
+   const catalogStarted=performance.now();
    const entry=(await list()).find(x=>x.id===id&&x.available);
+   const catalogMs=Math.round(performance.now()-catalogStarted);
    if(!entry)throw Error("Tenant is not available in the discovered catalog");
    const authMode=entry.authMode??"reader";
    if(authMode==="application-readonly"&&!applicationAcknowledged)throw Error("Explicit application credential acknowledgment required");
@@ -119,7 +132,7 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
    child=spawn(path,["connect",id,...(authMode==="application-readonly"?["--application-readonly"]:[])],{stdio:["pipe","pipe","pipe"],windowsHide:true});
    const c=child;pending=c;
    c.stdin?.on("error",()=>{});c.stderr?.resume(); // Never log provider output or secrets.
-   const connection=await new Promise<{url:string;tlsHost:string}>((resolve,reject)=>{
+   const connection=await new Promise<{url:string;tlsHost:string;timings:ProviderTiming;topologyCacheHit?:boolean}>((resolve,reject)=>{
     let output="";
     const cleanup=()=>{clearTimeout(timer);signal?.removeEventListener("abort",abort);c.stdout?.off("data",data);c.off("exit",exit);};
     const fail=(message:string)=>{cleanup();reject(Error(message));};
@@ -133,7 +146,7 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
       const v=JSON.parse(output.slice(0,i));
       if(v&&typeof v.error==="string"){fail("Tenant connection unavailable: "+v.error.slice(0,160).replace(/[\r\n]/g," "));return;}
       if(v?.id!==id||typeof v.url!=="string"||typeof v.tlsHost!=="string"||(v.authMode??"reader")!==authMode)throw Error();
-      cleanup();resolve({url:v.url,tlsHost:v.tlsHost});
+      cleanup();resolve({url:v.url,tlsHost:v.tlsHost,timings:parseProviderTiming(v.timings),...(typeof v.topologyCacheHit==="boolean"?{topologyCacheHit:v.topologyCacheHit}:{})});
      }catch{fail("Invalid provider connection response");}
     };
     const timer=setTimeout(()=>fail("Tenant connection timed out"),120000);
@@ -144,9 +157,11 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
    const profile=verifiedManagedProfile({id,label:entry.label,url:connection.url},connection.tlsHost);
    if(authMode==="application-readonly"&&(profile.user!==id.replaceAll("-","")+"_talentware"||profile.database!=="postgres"))throw Error("Unexpected application database identity");
    const browser=createDatabaseBrowser([profile],binary,true);
+   const overviewStarted=performance.now();
    const overview=await browser.overview(id);
+   const connectionTiming:ConnectionTiming={...connection.timings,catalogMs,overviewMs:Math.round(performance.now()-overviewStarted),totalMs:Math.round(performance.now()-started),topologyCacheHit:connection.topologyCacheHit};
    if(overview?.readOnly!==true||signal?.aborted||!isAlive(c))throw Error("Read-only tenant connection could not be verified");
-   const s:Session={id,authMode,token:randomUUID(),child:c,browser,deadline:Date.now()+15*60_000,startedAt:Date.now(),idleDeadline:0};current=s;pending=undefined;touch(s);
+   const s:Session={id,authMode,connectionTiming,token:randomUUID(),child:c,browser,deadline:Date.now()+15*60_000,startedAt:Date.now(),idleDeadline:0};current=s;pending=undefined;touch(s);
    c.once("close",()=>{if(current===s){current=undefined;clearTimeout(s.timer);void s.browser.shutdown();}});
    return {id,label:entry.label,token:s.token,database:overview.database,authMode};
   }catch(e){if(child)await stopChild(child);throw e;}finally{pending=undefined;busy=false;}
@@ -160,7 +175,7 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
   const s=current;
   if(!s||s.id!==id||s.token!==token||!isAlive(s.child)||Date.now()>=s.idleDeadline)return {active:false as const};
   // Pure in-memory snapshot: no touch(), no provider command and no query.
-  return {active:true as const,startedAt:s.startedAt,idleDeadline:s.idleDeadline,deadline:s.deadline,tlsVerified:true,readOnlyVerified:true,authMode:s.authMode,usage:s.browser.usage()};
+  return {active:true as const,startedAt:s.startedAt,idleDeadline:s.idleDeadline,deadline:s.deadline,tlsVerified:true,readOnlyVerified:true,authMode:s.authMode,connectionTiming:s.connectionTiming,usage:s.browser.usage()};
  }
  return {activity,inspect,catalog:async(force=false)=>({enabled:!!path,tenants:await list(force)}),connect,close,browser,
   shutdown:async()=>{if(pending)await stopChild(pending);await close();}};
