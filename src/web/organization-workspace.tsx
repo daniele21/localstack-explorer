@@ -7,7 +7,7 @@ type Page={rows:unknown[];hasMore:boolean;next?:{after:string;afterJob?:string}}
 const specs=[{key:"units",dataset:"units",max:5000},{key:"jobs",dataset:"job-titles",max:5000},{key:"associations",dataset:"associations",max:20000}] as const;
 const views:{id:View;name:string}[]=[{id:"overview",name:"Overview"},{id:"organization",name:"Organization"},{id:"jobs",name:"Job titles"},{id:"associations",name:"Associations"}];
 const displayCount=(n:number,complete:boolean)=>complete?n.toLocaleString():n.toLocaleString()+" loaded";
-export function OrganizationWorkspace({profile,session}:{profile:string;session:string}){
+export function OrganizationWorkspace({profile,session,disabled=false,onBusyChange}:{profile:string;session:string;disabled?:boolean;onBusyChange?:(busy:boolean)=>void}){
  const [data,setData]=useState<OrganizationData>(emptyOrganization);
  const state=useRef(data);
  const [busy,setBusy]=useState(false),[message,setMessage]=useState(""),[error,setError]=useState("");
@@ -21,8 +21,8 @@ export function OrganizationWorkspace({profile,session}:{profile:string;session:
  const complete=data.complete.units&&data.complete.jobs&&data.complete.associations;
  useEffect(()=>()=>{abort.current?.abort();},[]);
  async function load(){
-  if(abort.current||complete)return;
-  const c=new AbortController();abort.current=c;setBusy(true);setError("");setMessage("Loading organization…");
+  if(abort.current||complete||disabled)return;
+  const c=new AbortController();abort.current=c;setBusy(true);onBusyChange?.(true);setError("");setMessage("Loading organization…");
   try{
    for(const spec of specs){
     if(state.current.complete[spec.key])continue;
@@ -44,9 +44,9 @@ export function OrganizationWorkspace({profile,session}:{profile:string;session:
    }
    setMessage(state.current.complete.units&&state.current.complete.jobs&&state.current.complete.associations?"Organization index ready":"Safety limit reached · partial coverage");
   }catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:"Load failed");}
-  finally{if(abort.current===c){abort.current=undefined;setBusy(false);}}
+  finally{if(abort.current===c){abort.current=undefined;setBusy(false);onBusyChange?.(false);}}
  }
- function cancel(){abort.current?.abort();abort.current=undefined;setBusy(false);setMessage("Load paused · acquired data retained");}
+ function cancel(){abort.current?.abort();abort.current=undefined;setBusy(false);onBusyChange?.(false);setMessage("Load paused · acquired data retained");}
  function switchView(v:View){setView(v);setQuery("");setPage(0);}
  function select(kind:Selection["kind"],id:number){if(selection?.kind===kind&&selection.id===id)return;if(selection)setHistory(h=>[...h.slice(-49),selection]);setSelection({kind,id});setDetailPage(0);}
  function back(){const previous=history.at(-1);setHistory(h=>h.slice(0,-1));setSelection(previous);setDetailPage(0);}
@@ -68,7 +68,7 @@ export function OrganizationWorkspace({profile,session}:{profile:string;session:
  return <section className="org-workspace" aria-label="Organization workspace">
   <div className="org-index-bar">
    <div><h2>Organization workspace</h2><p>{complete?"All three datasets traversed":hasData?"Partial organization index":"Load the organizational structure and role associations once."} <span className={complete?"org-good":"org-warning"}>{complete?"Complete coverage":hasData?"Partial coverage":"Not loaded"}</span></p></div>
-   <div className="actions">{busy?<button onClick={cancel}>Pause load</button>:<button className="primary" disabled={complete||specs.every(s=>state.current.complete[s.key]||state.current[s.key].length>=s.max)} onClick={()=>void load()}>{hasData?"Resume organization load":"Load organization"}</button>}</div>
+   <div className="actions">{busy?<button onClick={cancel}>Pause load</button>:<button className="primary" disabled={disabled||complete||specs.every(s=>state.current.complete[s.key]||state.current[s.key].length>=s.max)} onClick={()=>void load()}>{hasData?"Resume organization load":"Load organization"}</button>}</div>
   </div>
   <div className="org-coverage" aria-label="Dataset coverage">{specs.map(s=><span key={s.key} className={data.complete[s.key]?"org-good":"org-muted"}>{s.dataset} · {displayCount(data[s.key].length,data.complete[s.key])}{data.complete[s.key]?" · complete":""}</span>)}</div>
   {message&&<p role="status" className="org-feedback">{message}</p>}{error&&<p role="alert" className="error">{error}</p>}
@@ -88,13 +88,13 @@ export function OrganizationWorkspace({profile,session}:{profile:string;session:
     </div>
     {view==="organization"&&index.unresolved.length>0&&<p className="org-warning org-feedback">{index.unresolved.length} unresolved unit links · {data.complete.units?"missing parents or cycles":"parents may not be loaded yet; cycles are isolated"}</p>}
     {view==="organization"&&mode==="tree"&&<div className="org-tree">
-     {treeRows.slice(safePage*pageSize,(safePage+1)*pageSize).map(({id,depth})=>{const u=index.units.get(id)!;const kids=index.children.get(id)??[];return <div className={"org-tree-row"+(selection?.kind==="unit"&&selection.id===id?" current":"")} key={id} style={{paddingInlineStart:Math.min(depth,8)*15+8}}>{kids.length&&!term?<button aria-label={(expanded.has(id)?"Collapse ":"Expand ")+u.name} aria-expanded={expanded.has(id)} className="org-chevron" onClick={()=>toggle(id)}>{expanded.has(id)?"▾":"▸"}</button>:<span className="org-chevron-placeholder"/>}<button className="org-node-name" onClick={()=>{setFocus(id);select("unit",id);}}><span className="org-unit-icon">▦</span>{u.name}{index.issues.has(id)&&<small className="org-warning"> · {index.issues.get(id)==="cycle"?"Cycle":"Unresolved parent"}</small>}</button><span className="org-count">{relationCount(index.count(id,"unit"),data.complete.associations)} roles</span></div>;})}
+     {treeRows.slice(safePage*pageSize,(safePage+1)*pageSize).map(({id,depth})=>{const u=index.units.get(id)!;const kids=index.children.get(id)??[];return <div className={"org-tree-row"+(selection?.kind==="unit"&&selection.id===id?" current":"")} key={id} style={{paddingInlineStart:Math.min(depth,8)*15+8}}>{kids.length&&!term?<button aria-label={(expanded.has(id)?"Collapse ":"Expand ")+u.name} aria-expanded={expanded.has(id)} className="org-chevron" onClick={()=>toggle(id)}>{expanded.has(id)?"▾":"▸"}</button>:<span className="org-chevron-placeholder"/>}<button className="org-node-name" onClick={()=>{setFocus(id);select("unit",id);}}><span aria-hidden="true" className="org-unit-icon">▦</span>{u.name}{index.issues.has(id)&&<small className="org-warning"> · {index.issues.get(id)==="cycle"?"Cycle":"Unresolved parent"}</small>}</button><span className="org-count">{relationCount(index.count(id,"unit"),data.complete.associations)} roles</span></div>;})}
     </div>}
     {view==="organization"&&mode==="chart"&&<div className="org-chart">
      <div className="org-breadcrumb"><button onClick={()=>{setFocus(undefined);setPage(0);}}>Roots</button>{focused&&index.breadcrumb(focused.id).slice(-5).map(u=><button key={u.id} onClick={()=>focusUnit(u.id)}>{u.name}</button>)}</div>
      {focused&&<button className="org-chart-node focused" onClick={()=>select("unit",focused.id)}><strong>{focused.name}</strong><small>{relationCount(index.count(focused.id,"unit"),data.complete.associations)} direct roles</small></button>}
      <div className="org-chart-caption">{focused?"Direct child units":"Root units"} · {childIds.length} loaded</div>
-     <div className="org-chart-children">{childIds.slice(safePage*pageSize,(safePage+1)*pageSize).map(id=><button key={id} className="org-chart-node" onClick={()=>focusUnit(id)}><strong>{index.name(id,"unit")}</strong><small>{relationCount(index.count(id,"unit"),data.complete.associations)} roles · {index.children.get(id)?.length??0} loaded subunits</small></button>)}</div>
+     <div className={"org-chart-children"+(focused?" has-parent":"")}>{childIds.slice(safePage*pageSize,(safePage+1)*pageSize).map(id=><button key={id} className="org-chart-node" onClick={()=>focusUnit(id)}><strong>{index.name(id,"unit")}</strong><small>{relationCount(index.count(id,"unit"),data.complete.associations)} roles · {index.children.get(id)?.length??0} loaded subunits</small></button>)}</div>
      {!childIds.length&&<p className="empty">{data.complete.units?"No child units":"No child units loaded"}</p>}
     </div>}
     {view==="jobs"&&<div className="table-scroll org-table"><table><thead><tr><th>Job title</th><th>Associated units</th><th>Distribution</th></tr></thead><tbody>{roles.slice(safePage*pageSize,(safePage+1)*pageSize).map(j=>{const n=index.count(j.id,"job"),ids=[...(index.unitsByRole.get(j.id)??[])];return <tr key={j.id} className={selection?.kind==="job"&&selection.id===j.id?"selected":""}><td><button className="link" onClick={()=>select("job",j.id)}>{j.name}</button></td><td><span className={n>1?"org-cross org-number":"org-number"}>{relationCount(n,data.complete.associations)}</span></td><td><span className={n>1?"org-cross":"org-muted"}>{n>1?"Cross-unit":data.complete.associations?n===1?"Single unit":"Unassigned":"Not fully known"}</span><small>{ids.slice(0,2).map(id=>index.name(id,"unit")).join(" · ")}{ids.length>2?" +"+(ids.length-2):""}</small></td></tr>;})}</tbody></table></div>}
@@ -122,6 +122,6 @@ function CoverageMatrix({pairs,index,select,complete}:{pairs:OrgAssociation[];in
  const jobs=[...new Set(pairs.map(a=>a.jobId))],units=[...new Set(pairs.map(a=>a.unitId))];
  const jStart=Math.min(offset,Math.max(0,jobs.length-1)),uStart=Math.min(unitOffset,Math.max(0,units.length-1));
  const shownJobs=jobs.slice(jStart,jStart+12),shownUnits=units.slice(uStart,uStart+8);
- const pairSet=new Set(pairs.map(a=>a.unitId+":"+a.jobId));
+ const pairSet=new Set(index.pairs.map(a=>a.unitId+":"+a.jobId));
  return <div className="org-matrix"><p className="muted">Compare up to 12 roles × 8 units at a time. {complete?"Empty cells are unlinked in the acquired index.":"Empty cells may be not loaded."}</p><div className="table-scroll"><table><thead><tr><th>Job title</th>{shownUnits.map(id=><th key={id}><button className="link" onClick={()=>select("unit",id)}>{index.name(id,"unit")}</button></th>)}</tr></thead><tbody>{shownJobs.map(id=><tr key={id}><td><button className="link" onClick={()=>select("job",id)}>{index.name(id,"job")}</button></td>{shownUnits.map(u=><td key={u}><span aria-label={pairSet.has(u+":"+id)?"Associated":complete?"Not associated":"Unknown"} className={"org-matrix-cell"+(pairSet.has(u+":"+id)?index.count(id,"job")>1?" cross":" linked":"")}>{pairSet.has(u+":"+id)?"●":complete?"—":"?"}</span></td>)}</tr>)}</tbody></table></div><div className="db-pagination"><div className="actions"><button disabled={!jStart} onClick={()=>setOffset(Math.max(0,jStart-12))}>Previous roles</button><button disabled={jStart+12>=jobs.length} onClick={()=>setOffset(jStart+12)}>Next roles</button></div><div className="actions"><button disabled={!uStart} onClick={()=>setUnitOffset(Math.max(0,uStart-8))}>Previous units</button><button disabled={uStart+8>=units.length} onClick={()=>setUnitOffset(uStart+8)}>Next units</button></div></div></div>;
 }

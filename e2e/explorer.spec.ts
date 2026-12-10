@@ -138,8 +138,7 @@ test("database profiles require explicit connect and switch without retaining pr
  await expect(page.getByRole("heading",{name:"Engineering",exact:true})).toBeVisible();
  await page.getByRole("button",{name:"Switch tenant"}).click();
  await page.getByRole("combobox",{name:"Tenant"}).selectOption("b");
- await expect(page.getByRole("button",{name:"Data Scientist",exact:true})).toHaveCount(0);
- await page.getByRole("button",{name:"Connect",exact:true}).click();
+ await page.getByRole("button",{name:"Confirm switch",exact:true}).click();
  await expect(page.getByRole("button",{name:"Software Engineer",exact:true})).toBeVisible();
  expect(requested).toContain("a");expect(requested).toContain("b");expect(pageErrors).toEqual([]);
 });
@@ -176,8 +175,9 @@ test("managed catalog search, explicit connection, tenant switching and disconne
  await page.getByRole("button",{name:"Switch tenant"}).click();
  await page.getByRole("textbox",{name:"Search tenants"}).fill("Beta");
  await page.getByRole("button",{name:"Beta Available"}).click();
- await expect(page.getByRole("button",{name:"Alpha role",exact:true})).toHaveCount(0);
- await page.getByRole("button",{name:"Connect",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Alpha role",exact:true})).toBeVisible();
+ expect(requests).toEqual(["connect:a"]);
+ await page.getByRole("button",{name:"Confirm switch",exact:true}).click();
  await expect(page.getByRole("button",{name:"Beta role",exact:true})).toBeVisible();
  await page.getByRole("button",{name:"Disconnect",exact:true}).click();
  await expect.poll(()=>requests).toEqual(["connect:a","disconnect:token-a","connect:b","disconnect:token-b"]);
@@ -244,7 +244,7 @@ test("full association export works before any association pages are loaded",asy
  await page.goto("/#tab=databases");
  await page.getByRole("button",{name:"Fixture Available"}).click();
  await page.getByRole("button",{name:"Connect",exact:true}).click();
- await page.getByText("Export associations CSV",{exact:true}).click();
+ await page.getByRole("button",{name:"Export associations CSV",exact:true}).click();
  const button=page.getByRole("button",{name:"Download all CSV"});
  await expect(button).toBeDisabled();expect(exports).toBe(0);
  await page.getByRole("checkbox",{name:/I am authorized to save/}).check();
@@ -304,7 +304,7 @@ test("organization explorer loads explicitly, shows hierarchy and cross-unit rel
  await expect(page.getByText("Complete coverage",{exact:true})).toBeVisible();expect(indexReads).toBe(3);
  await page.getByRole("button",{name:"Organization",exact:true}).click();
  await page.getByRole("button",{name:"Expand Corporate"}).click();
- await page.getByRole("button",{name:"▦Finance",exact:true}).click();
+ await page.getByRole("button",{name:"Finance",exact:true}).click();
  await expect(page.getByRole("heading",{name:"Finance",exact:true})).toBeVisible();
  await page.getByRole("button",{name:/Analyst.*2 units/}).click();
  await expect(page.getByRole("heading",{name:"Analyst",exact:true})).toBeVisible();

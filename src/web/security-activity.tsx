@@ -18,7 +18,7 @@ export function SecurityActivity({profile,session,onExpired}:{profile:string;ses
  const data=snapshot.data?.active===true?snapshot.data:undefined;
  const usage=data?.usage;
  return <section className="panel security-activity" aria-label="Security and activity">
-  <details className="db-security-disclosure"><summary><h2>Security &amp; Activity</h2><span className="db-security-summary">{data&&usage?<><span className={data.readOnlyVerified?"good":"bad"}>{data.readOnlyVerified?"Read-only transaction":"Unverified"}</span><span>{usage.queries} / {usage.maxQueries} queries</span><span>Idle {remaining(data.idleDeadline-now)}</span></>:<span>Session status</span>}</span></summary>
+  <details className="db-security-disclosure"><summary><h2>Security &amp; Activity</h2><span className="db-security-summary">{data&&usage?<><span className={data.readOnlyVerified?"good":"bad"}>{data.readOnlyVerified?"Read-only transaction":"Unverified"}</span><span>{usage.queries} / {usage.maxQueries} queries</span><span className={data.idleDeadline-now<30000?"org-warning":""}>Idle {remaining(data.idleDeadline-now)}</span></>:<span>Session status</span>}</span></summary>
   <div className="toolbar wrap"><small>Session diagnostics</small><button onClick={snapshot.refresh}>Refresh activity</button></div>
   <p className="muted">Local memory only. Activity refresh never queries the database, contacts AWS or extends the session.</p>
   {snapshot.error&&<p className="error" role="alert">Activity unavailable: {snapshot.error}</p>}

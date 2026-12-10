@@ -38,6 +38,8 @@ export function Databases(){
  const refreshCatalog=()=>{forceCatalog.current=true;catalog.refresh();};
  const [pickerOpen,setPickerOpen]=useState(false);
  const [workspace,setWorkspace]=useState<"quick"|"organization">("quick");
+ const [indexBusy,setIndexBusy]=useState(false),[exportBusy,setExportBusy]=useState(false);
+ const workBusy=indexBusy||exportBusy;
  const [tenantSearch,setTenantSearch]=useState("");
  const [managed,setManaged]=useState<Managed>();
  const lease=useRef<Managed|undefined>(undefined);
@@ -63,16 +65,22 @@ export function Databases(){
  const tenants=(catalog.data?.tenants.filter(t=>t.label.toLowerCase().includes(tenantSearch.toLowerCase())||t.id.toLowerCase().includes(tenantSearch.toLowerCase()))??[]).slice().sort((a,b)=>Number(b.available)-Number(a.available)||a.label.localeCompare(b.label));
  const chosenLocal=profiles.data?.find(p=>p.id===proposed);
  const chosenLabel=selectedTenant?.label??chosenLocal?.label??"Select a tenant";
+ const activeChoice=managed?"managed:"+managed.id:active;
+ const activeLabel=managed?.label??profiles.data?.find(p=>p.id===active)?.label;
+ const switching=!!activeProfile&&proposed!==activeChoice;
+ const canConnect=!!proposed&&(!isManaged||!!selectedTenant?.available)&&(!applicationMode||applicationAcknowledged);
  const showPicker=!activeProfile||pickerOpen;
- async function release(){const s=lease.current;lease.current=undefined;if(s)await tenantAction("disconnect",{session:s.token}).catch(()=>{});}
+ const releasePending=useRef<Promise<unknown>|undefined>(undefined);
+ async function release(){const s=lease.current;lease.current=undefined;if(s)releasePending.current=tenantAction("disconnect",{session:s.token}).catch(()=>{});await releasePending.current;}
  useEffect(()=>()=>{connection.current?.abort();void release();},[]);
  const overview=useResource(s=>activeProfile?api<Overview>("db/overview",{profile:activeProfile,session},s):Promise.resolve(undefined),JSON.stringify([activeProfile,session]));
  const ready=!!activeProfile&&overview.data?.readOnly===true&&!overview.error;
  const rows=useResource(s=>ready&&workspace==="quick"?api<Page>("db/records",{profile:activeProfile,session,dataset:kind,search:managed?"":query,page:String(page)},s):Promise.resolve(undefined),JSON.stringify([activeProfile,session,ready,workspace,kind,managed?"":query,page]));
- function clearRecords(){setWorkspace("quick");setPickerOpen(false);setActive("");setManaged(undefined);setSelected(undefined);setSearch("");setQuery("");setPage(0);setKind("job-titles");}
- function choose(id:string){if(id===proposed&&activeProfile){setPickerOpen(false);return;}setApplicationAcknowledged(false);setChoice(id);clearRecords();setConnectError("");void release();}
+ function clearRecords(){setIndexBusy(false);setExportBusy(false);setWorkspace("quick");setPickerOpen(false);setActive("");setManaged(undefined);setSelected(undefined);setSearch("");setQuery("");setPage(0);setKind("job-titles");}
+ function choose(id:string){if(workBusy||connecting)return;setApplicationAcknowledged(false);setChoice(id);setConnectError("");if(!activeProfile)clearRecords();}
+ function togglePicker(){if(pickerOpen){if(activeProfile)setChoice(activeChoice);setApplicationAcknowledged(false);setPickerOpen(false);}else{setTenantSearch("");setPickerOpen(true);}}
  async function connect(){
-  if(connecting||(applicationMode&&!applicationAcknowledged))return;
+  if(connecting||workBusy||!canConnect)return;
   clearRecords();setConnectError("");setConnecting(true);
   const c=new AbortController();connection.current=c;
   try{
@@ -93,9 +101,9 @@ export function Databases(){
  return <section className="db-workspace">
  <div className="panel db-connection-panel">
   <div className="db-connection-head">
-   <div className="db-identity"><span className="db-kicker">TENANT</span><strong>{chosenLabel}</strong><span className="db-connection-caption">{activeProfile?(ready?"Connected · "+(managed?.authMode==="application-readonly"?"Restricted reads":"Read only"):"Verifying connection…"):connecting?"Connecting…":selectedTenant?.available||chosenLocal?"Ready to connect":selectedTenant?"Unavailable":"Choose a connection"}</span></div>
+   <div className="db-identity"><span className="db-kicker">TENANT</span><strong>{activeLabel??chosenLabel}</strong><span className="db-connection-caption">{activeProfile?(ready?"Connected · "+(managed?.authMode==="application-readonly"?"Restricted reads":"Read only"):"Verifying connection…"):connecting?"Connecting…":selectedTenant?.available||chosenLocal?"Ready to connect":selectedTenant?"Unavailable":"Choose a connection"}</span></div>
    <div className="actions db-connection-actions">
-    {activeProfile?<><button aria-expanded={showPicker} onClick={()=>setPickerOpen(v=>!v)}>{showPicker?"Hide tenants":"Switch tenant"}</button><button onClick={()=>{clearRecords();void release();}}>Disconnect</button></>:<button className="primary" disabled={!proposed||connecting||(isManaged&&!selectedTenant?.available)||(applicationMode&&!applicationAcknowledged)} onClick={()=>void connect()}>{connecting?"Connecting…":"Connect"}</button>}
+    {activeProfile?<><button disabled={workBusy} aria-expanded={showPicker} onClick={togglePicker}>{showPicker?"Cancel switch":"Switch tenant"}</button><button disabled={workBusy} onClick={()=>{setChoice(activeChoice);clearRecords();void release();}}>Disconnect</button></>:<button className="primary" disabled={!canConnect||connecting||workBusy} onClick={()=>void connect()}>{connecting?"Connecting…":"Connect"}</button>}
     {connecting&&<button onClick={()=>{connection.current?.abort();setConnecting(false);void release();}}>Cancel</button>}
    </div>
   </div>
@@ -105,8 +113,9 @@ export function Databases(){
    {catalog.loading&&<p className="muted">Discovering tenants…</p>}
    {catalog.error&&<p className="error" role="alert">{catalog.error} <button onClick={refreshCatalog}>Retry</button></p>}
    {catalog.data?.enabled&&<div className="tenant-catalog"><div className="db-picker-tools"><input aria-label="Search tenants" placeholder="Find a tenant…" value={tenantSearch} onChange={e=>setTenantSearch(e.target.value)}/><small>{tenants.length} tenants</small><button onClick={refreshCatalog} disabled={catalog.loading||connecting}>Refresh catalog</button></div><div className="tenant-list">{tenants.map(t=><button type="button" aria-pressed={proposed==="managed:"+t.id} className={proposed==="managed:"+t.id?"selected":""} key={t.id} disabled={connecting} onClick={()=>choose("managed:"+t.id)}><span>{t.label}</span><small className={t.available?"good":"muted"}>{t.available?"Available":t.reason??"Unavailable"}</small></button>)}{!tenants.length&&<p className="empty">No matching tenants.</p>}</div></div>}
-   {selectedTenant&&!activeProfile&&<div className="db-requirements" aria-label="Connection requirements"><strong>{applicationMode?"Application credentials · restricted reads":"Dedicated database reader"}</strong>{applicationMode?<><p>Database identity may have write privileges. InfraLens executes only fixed SELECT queries in read-only transactions; this is not database-level least privilege.</p>{selectedTenant.available&&<label className="db-ack"><input type="checkbox" checked={applicationAcknowledged} disabled={connecting} onChange={e=>setApplicationAcknowledged(e.target.checked)}/> I am authorized to use this tenant's application credential for read-only analysis.</label>}</>:<small>Reader privileges are checked before browsing. No automatic credential fallback or provisioning.</small>}<details><summary>Connection details</summary><p>{selectedTenant.mode==="platform"?"Platform · existing SSM jump host and NAT route":selectedTenant.mode==="dedicated"?"Dedicated · existing SSM jump host":"Managed transport"} · {selectedTenant.available?"TLS and read-only transaction are verified before browsing.":"No approved connection policy. Network checks do not grant database access."}</p></details></div>}
+   {selectedTenant&&(!activeProfile||switching)&&<div className="db-requirements" aria-label="Connection requirements"><strong>{applicationMode?"Application credentials · restricted reads":"Dedicated database reader"}</strong>{applicationMode?<><p>Database identity may have write privileges. InfraLens executes only fixed SELECT queries in read-only transactions; this is not database-level least privilege.</p>{selectedTenant.available&&<label className="db-ack"><input type="checkbox" checked={applicationAcknowledged} disabled={connecting} onChange={e=>setApplicationAcknowledged(e.target.checked)}/> I am authorized to use this tenant's application credential for read-only analysis.</label>}</>:<small>Reader privileges are checked before browsing. No automatic credential fallback or provisioning.</small>}<details><summary>Connection details</summary><p>{selectedTenant.mode==="platform"?"Platform · existing SSM jump host and NAT route":selectedTenant.mode==="dedicated"?"Dedicated · existing SSM jump host":"Managed transport"} · {selectedTenant.available?"TLS and read-only transaction are verified before browsing.":"No approved connection policy. Network checks do not grant database access."}</p></details></div>}
    {selectedTenant&&!selectedTenant.available&&!activeProfile&&<details className="db-diagnostics"><summary>Access diagnostics</summary><TenantAccessCheck key={selectedTenant.id} tenant={selectedTenant}/></details>}
+   {switching&&<div className="org-switch-confirm"><div><strong>Switch to {chosenLabel}?</strong><small>The current connection stays open until you confirm. Switching clears its session cache.</small></div><button className="primary" disabled={!canConnect||workBusy||connecting} onClick={()=>void connect()}>Confirm switch</button></div>}
    {profiles.error&&<p role="alert" className="error">{profiles.error}</p>}
    {profiles.data?.length===0&&!catalog.data?.enabled&&!catalog.loading&&<div className="notice"><strong>No tenant provider installed</strong><p>Install your organization’s local tenant provider once, then reopen Explorer. Local PostgreSQL profiles remain supported.</p></div>}
   </div>}
@@ -117,8 +126,8 @@ export function Databases(){
  {!activeProfile&&!connecting&&<div className="db-empty-state"><h2>Explore a tenant</h2><p>Select a connection to browse job titles, organizational units and their associations. No data is read before you connect.</p></div>}
  {ready&&overview.data&&<>
   {!managed&&<div className="metrics db-metrics"><article><small>ACTIVE JOB TITLES</small><strong>{overview.data.jobTitles?.toLocaleString()??"—"}</strong><small>Updated {dateLabel(overview.data.lastJobTitleUpdate)}</small></article><article><small>ORGANIZATIONAL UNITS</small><strong>{overview.data.units?.toLocaleString()??"—"}</strong><small>Updated {dateLabel(overview.data.lastUnitUpdate)}</small></article></div>}
-  {managed&&<div className="org-workspace-toolbar"><div className="actions"><button aria-pressed={workspace==="quick"} onClick={()=>setWorkspace("quick")}>Quick browse</button><button className="org-workspace-choice" aria-pressed={workspace==="organization"} onClick={()=>setWorkspace("organization")}>Organization explorer</button></div><AssociationExport key={managed.token} profile={managed.id} session={managed.token} label={managed.label}/></div>}
-  {managed&&<div hidden={workspace!=="organization"}><OrganizationWorkspace key={managed.token} profile={managed.id} session={managed.token}/></div>}
+  {managed&&<div className="org-workspace-toolbar"><div className="actions"><button aria-pressed={workspace==="quick"} disabled={workBusy} onClick={()=>setWorkspace("quick")}>Quick browse</button><button className="org-workspace-choice" aria-pressed={workspace==="organization"} disabled={workBusy} onClick={()=>setWorkspace("organization")}>Organization explorer</button></div><AssociationExport key={managed.token} profile={managed.id} session={managed.token} label={managed.label} disabled={indexBusy} onBusyChange={setExportBusy}/></div>}
+  {managed&&<div hidden={workspace!=="organization"}><OrganizationWorkspace key={managed.token} profile={managed.id} session={managed.token} disabled={exportBusy} onBusyChange={setIndexBusy}/></div>}
   {workspace==="quick"&&<div className={"db-record-layout"+(selected?" has-inspector":"")}>
    <section className="panel db-records" aria-label="Tenant records">
     <div className="db-record-toolbar"><div className="actions db-tabs" aria-label="Dataset">{(["job-titles","units"] as Kind[]).map(k=><button key={k} aria-pressed={kind===k} onClick={()=>changeKind(k)}>{label(k)}</button>)}</div>{!managed&&<button onClick={()=>{overview.refresh();rows.refresh();}}>Refresh</button>}{managed&&rows.error&&<button onClick={rows.refresh}>Retry page</button>}</div>
