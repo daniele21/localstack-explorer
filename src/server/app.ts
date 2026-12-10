@@ -1,6 +1,7 @@
 import express, { type Request, type Response, type NextFunction } from "express";
 import { pipeline } from "node:stream/promises";
 import { createClients } from "./clients";
+import { createDatabaseBrowser,dataset } from "./database";
 import { isAllowedHost, type Config } from "./config";
 
 class BadRequest extends Error {}
@@ -12,6 +13,7 @@ function param(req: Request, name: string, required = true): string | undefined 
 }
 export function createApp(config: Config, clients = createClients(config)) {
   const app = express();
+  const db=createDatabaseBrowser();
   app.disable("x-powered-by");
   app.use((req, res, next) => {
     const host = req.get("host");
@@ -28,6 +30,10 @@ export function createApp(config: Config, clients = createClients(config)) {
     if (site && site !== "same-origin" && site !== "none") { res.status(403).json({ error: "Same-origin requests only" }); return; }
     next();
   });
+  api.get("/db/profiles",(_req,res)=>{res.json(db.profiles());});
+  api.get("/db/overview",async(req,res)=>{res.json(await db.overview(param(req,"profile")!));});
+  api.get("/db/records",async(req,res)=>{res.json(await db.records(param(req,"profile")!,dataset(param(req,"dataset")!),param(req,"search",false)??"",param(req,"page",false)??"0"));});
+  api.get("/db/detail",async(req,res)=>{res.json(await db.detail(param(req,"profile")!,dataset(param(req,"dataset")!),param(req,"id")!));});
   api.get("/health", async (_req, res) => { res.json({ endpoint: config.endpoint, region: config.region, health: await clients.health() }); });
   api.get("/s3/buckets", async (_req, res) => { res.json(await clients.buckets()); });
   api.get("/s3/objects", async (req, res) => { res.json(await clients.objects(param(req,"bucket")!, param(req,"prefix",false) ?? "", param(req,"token",false))); });

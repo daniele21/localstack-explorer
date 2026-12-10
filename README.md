@@ -219,3 +219,18 @@ SQS discovery checks the configured region, common local regions and regions of 
 S3 opens in an activity view by default, grouping objects by stored paths and sorting by latest modification. Folder rows show descendant count, bytes and latest modification. Activity scans at most 20,000 objects per selected prefix, with explicit partial results, and shows up to 100 groups and recent objects. For the first eight displayed groups, a small matching JSON sample may be read to show explicit role/company/job labels. Grouping and sample labels are heuristic; actual run completion and application-specific relationships require authoritative application metadata.
 
 The integration suite includes duplicate queue names in different regions, checking that the correct message payload is inspected, and uses the path-style SQS endpoint strategy. The activity scanner derives its dates from object metadata; it never equates these with job execution timestamps.
+
+## Optional tenant database browser
+
+The Databases tab connects to explicitly configured local PostgreSQL connections and supports the Talentware job-title and organizational-unit tables. No database is queried until Connect is clicked. It lists active job titles, units, timestamps and explicit associations in both directions. It does not expose arbitrary SQL, employee records, writes, or remote credential discovery.
+
+Install a PostgreSQL client (`psql`) if it is not already on PATH (macOS: `brew install libpq`, then `export PATH="$(brew --prefix libpq)/bin:$PATH"`). No extra Node dependencies are required. Start the server with a local connection:
+
+```bash
+export EXPLORER_TENANT='Local development'
+# Set EXPLORER_DATABASE_URL privately, using your authorized database credentials.
+# Example URL format: postgresql://reader:PASSWORD@127.0.0.1:5433/database
+bash scripts/start.sh
+```
+
+For several connections, set EXPLORER_DATABASES_JSON to an array of objects with `id`, `label` and `url` fields. Only loopback URLs are accepted; for remote tenants, open your approved local database tunnel separately and use its forwarded port and correct database name. Use `?sslmode=require` for a TLS-enabled forwarded database connection. Prefer a dedicated database role granted SELECT only on the required tables. Credentials are not sent to the browser or written by Explorer; environment variables remain accessible to suitably privileged local processes. Do not commit credentials, expose the application through a tunnel, or connect without authorization. The server uses fixed SQL templates in explicit read-only transactions, bounded pages, and query timeouts. Profiles are static per server process and tenant labels are operator-provided; the app does not discover or authenticate cloud tenants automatically.

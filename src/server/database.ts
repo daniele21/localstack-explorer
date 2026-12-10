@@ -1,0 +1,82 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+const exec=promisify(execFile);
+const PAGE=50;
+export type Dataset="job-titles"|"units";
+type Profile={id:string;label:string;port:number;database:string;user:string;password:string;sslmode:"prefer"|"require"|"disable"};
+export function parseProfile(value:unknown):Profile {
+ if(!value||typeof value!=="object")throw Error("Invalid database profile");
+ const {id,label,url}=value as Record<string,unknown>;
+ if(typeof id!=="string"||! /^[a-zA-Z0-9_-]{1,60}$/.test(id)||typeof label!=="string"||!label.trim()||label.length>100||typeof url!=="string")throw Error("Invalid database profile");
+ const u=new URL(url);
+ if(!["postgres:","postgresql:"].includes(u.protocol)||!["localhost","127.0.0.1"].includes(u.hostname)||u.hash)throw Error("Database profiles must use a PostgreSQL loopback endpoint or local tunnel");
+ const port=Number(u.port||5432),database=decodeURIComponent(u.pathname.slice(1)),user=decodeURIComponent(u.username),password=decodeURIComponent(u.password);
+ const sslmode=u.searchParams.get("sslmode")??"prefer";
+ if(!Number.isInteger(port)||port<1||port>65535||! /^[a-zA-Z0-9_.-]+$/.test(database)||! /^[a-zA-Z0-9_.-]+$/.test(user)||!["prefer","require","disable"].includes(sslmode)||[...u.searchParams.keys()].some(k=>k!=="sslmode")||u.searchParams.getAll("sslmode").length>1)throw Error("Invalid database connection settings");
+ return {id,label,port,database,user,password,sslmode:sslmode as Profile["sslmode"]};
+}
+export function readProfiles(env:NodeJS.ProcessEnv=process.env){
+ const raw=env.EXPLORER_DATABASES_JSON?JSON.parse(env.EXPLORER_DATABASES_JSON):[];
+ if(!Array.isArray(raw)||raw.length>30)throw Error("EXPLORER_DATABASES_JSON must be an array of at most 30 profiles");
+ if(env.EXPLORER_DATABASE_URL)raw.push({id:"local",label:env.EXPLORER_TENANT??"Local database",url:env.EXPLORER_DATABASE_URL});
+ const profiles=raw.map(parseProfile);
+ if(new Set(profiles.map(p=>p.id)).size!==profiles.length)throw Error("Duplicate database profile ID");
+ return profiles;
+}
+export function dataset(value:string):Dataset{
+ if(value!=="job-titles"&&value!=="units")throw Error("Unknown dataset");
+ return value;
+}
+function boundedInt(value:string,maximum:number){
+ if(!/^\d+$/.test(value)||!Number.isSafeInteger(Number(value))||Number(value)>maximum)throw Error("Invalid numeric filter");
+ return Number(value);
+}
+// Only fixed SELECT templates. The search string becomes a hex literal, never SQL syntax.
+function searchLiteral(value:string){
+ if(value.length>160)throw Error("Search is too long");
+ return "convert_from(decode('"+Buffer.from(value,"utf8").toString("hex")+"','hex'),'UTF8')";
+}
+const titles="public.job_title",units="public.organizational_unit",links="public.organizational_unit_job_title";
+const titleFields="j.id,j.name,j.customer_id,j.created_at,j.updated_at,j.confirmed_at";
+const unitFields="u.id,u.name,u.parent_id,u.category_id,u.is_core_business,u.created_at,u.updated_at";
+export const overviewSQL=`SELECT json_build_object('database',current_database(),'readOnly',current_setting('transaction_read_only')='on','jobTitles',(SELECT count(*) FROM ${titles} WHERE deleted_at IS NULL),'units',(SELECT count(*) FROM ${units}),'lastJobTitleUpdate',(SELECT max(updated_at) FROM ${titles} WHERE deleted_at IS NULL),'lastUnitUpdate',(SELECT max(updated_at) FROM ${units}))`;
+export function recordsSQL(kind:Dataset,query:string,page:string){
+ const offset=boundedInt(page,10000)*PAGE;
+ const needle=searchLiteral(query);
+ if(kind==="job-titles")return `WITH filtered AS (SELECT ${titleFields} FROM ${titles} j WHERE j.deleted_at IS NULL AND (strpos(lower(j.name),lower(${needle}))>0 OR ${needle}='')), page AS (SELECT * FROM filtered ORDER BY name,id LIMIT ${PAGE} OFFSET ${offset}) SELECT json_build_object('total',(SELECT count(*) FROM filtered),'rows',coalesce((SELECT json_agg(x ORDER BY x.name,x.id) FROM (SELECT p.*,(SELECT count(*) FROM ${links} l WHERE l.job_title_id=p.id) AS related_count FROM page p)x),'[]'::json))`;
+ return `WITH filtered AS (SELECT ${unitFields},parent.name AS parent_name FROM ${units} u LEFT JOIN ${units} parent ON parent.id=u.parent_id WHERE strpos(lower(u.name),lower(${needle}))>0 OR ${needle}=''), page AS (SELECT * FROM filtered ORDER BY name,id LIMIT ${PAGE} OFFSET ${offset}) SELECT json_build_object('total',(SELECT count(*) FROM filtered),'rows',coalesce((SELECT json_agg(x ORDER BY x.name,x.id) FROM (SELECT p.*,(SELECT count(*) FROM ${links} l JOIN ${titles} j ON j.id=l.job_title_id AND j.deleted_at IS NULL WHERE l.unit_id=p.id) AS related_count FROM page p)x),'[]'::json))`;
+}
+export function detailSQL(kind:Dataset,rawId:string){
+ const id=boundedInt(rawId,2147483647);
+ if(kind==="job-titles")return `SELECT json_build_object('record',(SELECT row_to_json(x) FROM (SELECT ${titleFields} FROM ${titles} j WHERE j.id=${id} AND j.deleted_at IS NULL)x),'related',coalesce((SELECT json_agg(x ORDER BY x.name,x.id) FROM (SELECT u.id,u.name FROM ${links} l JOIN ${units} u ON u.id=l.unit_id WHERE l.job_title_id=${id} ORDER BY u.name,u.id LIMIT 200)x),'[]'::json),'relatedTotal',(SELECT count(*) FROM ${links} l WHERE l.job_title_id=${id}))`;
+ return `SELECT json_build_object('record',(SELECT row_to_json(x) FROM (SELECT ${unitFields},parent.name AS parent_name FROM ${units} u LEFT JOIN ${units} parent ON parent.id=u.parent_id WHERE u.id=${id})x),'related',coalesce((SELECT json_agg(x ORDER BY x.name,x.id) FROM (SELECT j.id,j.name FROM ${links} l JOIN ${titles} j ON j.id=l.job_title_id AND j.deleted_at IS NULL WHERE l.unit_id=${id} ORDER BY j.name,j.id LIMIT 200)x),'[]'::json),'relatedTotal',(SELECT count(*) FROM ${links} l JOIN ${titles} j ON j.id=l.job_title_id AND j.deleted_at IS NULL WHERE l.unit_id=${id}),'children',coalesce((SELECT json_agg(x ORDER BY x.name,x.id) FROM (SELECT id,name FROM ${units} WHERE parent_id=${id} ORDER BY name,id LIMIT 200)x),'[]'::json))`;
+}
+export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env.EXPLORER_PSQL??"psql"){
+ async function run(id:string,sql:string){
+  const p=profiles.find(x=>x.id===id);
+  if(!p)throw Error("Unknown database profile. Configure an explicit local connection first.");
+  // Credentials are passed only to the child environment, never the command line or browser.
+  // Ignore ambient PostgreSQL service, host and startup configuration.
+  const env:NodeJS.ProcessEnv={PATH:process.env.PATH??"/usr/bin:/bin",PGHOST:"127.0.0.1",PGHOSTADDR:"127.0.0.1",PGPORT:String(p.port),PGDATABASE:p.database,PGUSER:p.user,PGPASSWORD:p.password,PGSSLMODE:p.sslmode,PGPASSFILE:"/dev/null",PGSERVICEFILE:"/dev/null",PGCONNECT_TIMEOUT:"4",PGCLIENTENCODING:"UTF8",PGAPPNAME:"localstack-explorer-readonly",PGOPTIONS:"-c default_transaction_read_only=on -c statement_timeout=6000 -c lock_timeout=1500 -c search_path=pg_catalog,public"};
+  try{
+   const {stdout}=await exec(binary,["-X","-q","-A","-t","-w","-v","ON_ERROR_STOP=1","-c","BEGIN READ ONLY; "+sql+"; COMMIT;"],{env,timeout:14000,maxBuffer:2*1024*1024});
+   return JSON.parse(stdout.trim());
+  }catch(e){
+   const err=e as {code?:unknown;stderr?:string;killed?:boolean};
+   if(err.code==="ENOENT")throw Error("PostgreSQL client (psql) not found. Install libpq and add it to PATH.");
+   if(err.killed)throw Error("Database request timed out.");
+   const msg=err.stderr??"";
+   if(/password authentication failed|no password supplied/i.test(msg))throw Error("Database authentication failed. Check the configured credentials.");
+   if(/does not exist|undefined column|undefined table/i.test(msg))throw Error("Expected Talentware database tables or columns are missing. Check the selected database and schema.");
+   if(/permission denied/i.test(msg))throw Error("The database role does not have permission to read the requested data.");
+   if(/connection refused|timeout expired|could not connect|server closed/i.test(msg))throw Error("Database is unreachable. Check the local port or active tunnel.");
+   throw Error("Database query failed. Check the selected connection and read permissions.");
+  }
+ }
+ return {
+  profiles:()=>profiles.map(({id,label,port,database,sslmode})=>({id,label,port,database,sslmode})),
+  overview:(id:string)=>run(id,overviewSQL),
+  records:(id:string,kind:Dataset,query:string,page:string)=>run(id,recordsSQL(kind,query,page)),
+  detail:(id:string,kind:Dataset,record:string)=>run(id,detailSQL(kind,record))
+ };
+}
