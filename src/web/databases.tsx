@@ -19,8 +19,8 @@ function Inspector({profile,session,kind,id,onNavigate,onClose}:{profile:string;
  const detail=useResource(s=>api<Detail>("db/detail",{profile,session,dataset:kind,id:String(id)},s),JSON.stringify([profile,session,kind,id]));
  const d=detail.data;const r=d?.record;
  const ref=useRef<HTMLElement>(null);
- useEffect(()=>{ref.current?.scrollIntoView({block:"start"});},[kind,id]);
- return <section ref={ref} className="panel detail"><div className="toolbar"><div><div className="eyebrow">{kind==="job-titles"?"JOB TITLE":"ORGANIZATIONAL UNIT"}</div><h2>{r?.name??"Record "+id}</h2></div><button onClick={onClose}>Close</button></div>
+ useEffect(()=>{if(window.matchMedia("(max-width: 1050px)").matches)ref.current?.scrollIntoView({block:"start",behavior:"instant"});},[kind,id]);
+ return <section ref={ref} className="panel detail db-inspector" aria-label="Record details"><div className="toolbar"><div><div className="eyebrow">{kind==="job-titles"?"JOB TITLE":"ORGANIZATIONAL UNIT"}</div><h2>{r?.name??"Record "+id}</h2></div><button onClick={onClose}>Close</button></div>
  {detail.loading&&<p>Loading record…</p>}{detail.error&&<p role="alert" className="error">{detail.error}</p>}{d&&!r&&<p className="empty">Record not found.</p>}
  {r&&<><dl className="context-grid"><div><dt>Created</dt><dd>{dateLabel(r.created_at)}</dd></div><div><dt>Last updated</dt><dd>{dateLabel(r.updated_at)}</dd></div>{kind==="job-titles"?<div><dt>Confirmed</dt><dd>{r.confirmed_at?dateLabel(r.confirmed_at):"Not confirmed"}</dd></div>:<div><dt>Parent unit</dt><dd>{r.parent_id!=null?<button className="link" onClick={()=>onNavigate("units",r.parent_id!)}>{r.parent_name??r.parent_id}</button>:"Root unit"}</dd></div>}</dl>
  <h3>{kind==="job-titles"?"Associated organizational units":"Associated job titles"}{d!.relatedTotal!=null?" · "+d!.relatedTotal:""}</h3>
@@ -32,7 +32,10 @@ function Inspector({profile,session,kind,id,onNavigate,onClose}:{profile:string;
 }
 export function Databases(){
  const profiles=useResource(s=>api<Profile[]>("db/profiles",{},s),"db-profiles");
- const catalog=useResource(s=>api<Catalog>("db/catalog",{},s),"db-catalog");
+ const forceCatalog=useRef(false);
+ const catalog=useResource(s=>{const refresh=forceCatalog.current;forceCatalog.current=false;return api<Catalog>("db/catalog",refresh?{refresh:"1"}:{},s);},"db-catalog");
+ const refreshCatalog=()=>{forceCatalog.current=true;catalog.refresh();};
+ const [pickerOpen,setPickerOpen]=useState(false);
  const [tenantSearch,setTenantSearch]=useState("");
  const [managed,setManaged]=useState<Managed>();
  const lease=useRef<Managed|undefined>(undefined);
@@ -49,21 +52,23 @@ export function Databases(){
  const [query,setQuery]=useState("");
  const [page,setPage]=useState(0);
  const [selected,setSelected]=useState<{kind:Kind;id:number}>();
- const profile=profiles.data?.find(p=>p.id===active);
  const proposed=choice||profiles.data?.[0]?.id||"";
  const isManaged=proposed.startsWith("managed:");
  const selectedTenant=catalog.data?.tenants.find(t=>"managed:"+t.id===proposed);
  const applicationMode=selectedTenant?.authMode==="application-readonly";
  const activeProfile=managed?.id??active;
  const session=managed?.token;
- const tenants=catalog.data?.tenants.filter(t=>t.label.toLowerCase().includes(tenantSearch.toLowerCase())||t.id.toLowerCase().includes(tenantSearch.toLowerCase()))??[];
+ const tenants=(catalog.data?.tenants.filter(t=>t.label.toLowerCase().includes(tenantSearch.toLowerCase())||t.id.toLowerCase().includes(tenantSearch.toLowerCase()))??[]).slice().sort((a,b)=>Number(b.available)-Number(a.available)||a.label.localeCompare(b.label));
+ const chosenLocal=profiles.data?.find(p=>p.id===proposed);
+ const chosenLabel=selectedTenant?.label??chosenLocal?.label??"Select a tenant";
+ const showPicker=!activeProfile||pickerOpen;
  async function release(){const s=lease.current;lease.current=undefined;if(s)await tenantAction("disconnect",{session:s.token}).catch(()=>{});}
  useEffect(()=>()=>{connection.current?.abort();void release();},[]);
  const overview=useResource(s=>activeProfile?api<Overview>("db/overview",{profile:activeProfile,session},s):Promise.resolve(undefined),JSON.stringify([activeProfile,session]));
  const ready=!!activeProfile&&overview.data?.readOnly===true&&!overview.error;
  const rows=useResource(s=>ready?api<Page>("db/records",{profile:activeProfile,session,dataset:kind,search:managed?"":query,page:String(page)},s):Promise.resolve(undefined),JSON.stringify([activeProfile,session,ready,kind,managed?"":query,page]));
- function clearRecords(){setActive("");setManaged(undefined);setSelected(undefined);setSearch("");setQuery("");setPage(0);setKind("job-titles");}
- function choose(id:string){setApplicationAcknowledged(false);setChoice(id);clearRecords();setConnectError("");void release();}
+ function clearRecords(){setPickerOpen(false);setActive("");setManaged(undefined);setSelected(undefined);setSearch("");setQuery("");setPage(0);setKind("job-titles");}
+ function choose(id:string){if(id===proposed&&activeProfile){setPickerOpen(false);return;}setApplicationAcknowledged(false);setChoice(id);clearRecords();setConnectError("");void release();}
  async function connect(){
   if(connecting||(applicationMode&&!applicationAcknowledged))return;
   clearRecords();setConnectError("");setConnecting(true);
@@ -82,29 +87,46 @@ export function Databases(){
   finally{if(!c.signal.aborted)setConnecting(false);}
  }
  function changeKind(k:Kind){setKind(k);setSearch("");setQuery("");setPage(0);setSelected(undefined);}
- return <section><p className="description">Explore local PostgreSQL or authorized remote tenants. Select a connection, then browse read-only records.</p>
- <div className="panel">
-  <div className="toolbar wrap"><label>Tenant <select aria-label="Tenant" disabled={connecting} value={proposed} onChange={e=>choose(e.target.value)}>{!proposed&&<option value="">Select a tenant</option>}{!!profiles.data?.length&&<optgroup label="Configured connections">{profiles.data.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</optgroup>}{!!catalog.data?.tenants.length&&<optgroup label="Managed tenants">{catalog.data.tenants.map(t=><option key={t.id} value={"managed:"+t.id}>{t.label}{t.available?"":" — unavailable"}</option>)}</optgroup>}</select></label><div className="actions"><button className="primary" disabled={!proposed||connecting||(isManaged&&!selectedTenant?.available)||(applicationMode&&!applicationAcknowledged)} onClick={()=>void connect()}>{connecting?"Connecting…":"Connect"}</button>{activeProfile&&<button onClick={()=>{clearRecords();void release();}}>Disconnect</button>}{connecting&&<button onClick={()=>{connection.current?.abort();setConnecting(false);void release();}}>Cancel</button>}</div></div>
-  {connecting&&isManaged&&<p role="status" className="muted">Opening authorized SSM connection and verifying TLS · {connectingSeconds}s elapsed</p>}
-  {catalog.loading&&<p className="muted">Discovering tenants…</p>}
-  {catalog.error&&<p className="error" role="alert">{catalog.error} <button onClick={catalog.refresh}>Retry</button></p>}
-  {catalog.data?.enabled&&<div className="tenant-catalog"><div className="toolbar wrap"><input aria-label="Search tenants" placeholder="Search tenants…" value={tenantSearch} onChange={e=>setTenantSearch(e.target.value)}/><small>{tenants.length} tenants</small><button onClick={catalog.refresh}>Refresh catalog</button></div><div className="tenant-list">{tenants.map(t=><button type="button" className={proposed==="managed:"+t.id?"selected":""} key={t.id} disabled={connecting} onClick={()=>choose("managed:"+t.id)}><span>{t.label}</span><small>{t.available?"Available":t.reason??"Unavailable"}</small></button>)}{!tenants.length&&<p className="muted">No matching tenants.</p>}</div></div>}
-  {selectedTenant&&<div className="notice" aria-label="Connection requirements"><strong>{applicationMode?"Application credentials · restricted reads":"Dedicated database reader"}</strong><p>{selectedTenant.mode==="platform"?"Platform · existing SSM jump host and NAT route":selectedTenant.mode==="dedicated"?"Dedicated · existing SSM jump host":"Managed transport"} · {selectedTenant.available?"Explicit connection attempt permitted by local policy. TLS and read-only transaction are verified before browsing.":"No approved connection policy. Network checks do not grant database access."}</p>{applicationMode?<><p>Database identity may have write privileges. InfraLens executes only fixed SELECT queries in read-only transactions; this is not database-level least privilege.</p>{selectedTenant.available&&!managed&&<label><input type="checkbox" checked={applicationAcknowledged} disabled={connecting} onChange={e=>setApplicationAcknowledged(e.target.checked)}/> I am authorized to use this tenant's application credential for read-only analysis.</label>}</>:<small>Reader privileges are checked before browsing. No automatic credential fallback or provisioning.</small>}</div>}
-  {selectedTenant&&!selectedTenant.available&&<TenantAccessCheck key={selectedTenant.id} tenant={selectedTenant}/>}
+ const shownRows=rows.data?.rows.filter(r=>!managed||r.name.toLowerCase().includes(query.toLowerCase()))??[];
+ return <section className="db-workspace">
+ <div className="panel db-connection-panel">
+  <div className="db-connection-head">
+   <div className="db-identity"><span className="db-kicker">TENANT</span><strong>{chosenLabel}</strong><span className="db-connection-caption">{activeProfile?(ready?"Connected · "+(managed?.authMode==="application-readonly"?"Restricted reads":"Read only"):"Verifying connection…"):connecting?"Connecting…":selectedTenant?.available||chosenLocal?"Ready to connect":selectedTenant?"Unavailable":"Choose a connection"}</span></div>
+   <div className="actions db-connection-actions">
+    {activeProfile?<><button aria-expanded={showPicker} onClick={()=>setPickerOpen(v=>!v)}>{showPicker?"Hide tenants":"Switch tenant"}</button><button onClick={()=>{clearRecords();void release();}}>Disconnect</button></>:<button className="primary" disabled={!proposed||connecting||(isManaged&&!selectedTenant?.available)||(applicationMode&&!applicationAcknowledged)} onClick={()=>void connect()}>{connecting?"Connecting…":"Connect"}</button>}
+    {connecting&&<button onClick={()=>{connection.current?.abort();setConnecting(false);void release();}}>Cancel</button>}
+   </div>
+  </div>
+  {connecting&&isManaged&&<p role="status" className="db-progress">Opening authorized SSM connection and verifying TLS · {connectingSeconds}s elapsed</p>}
+  {showPicker&&<div className="db-picker">
+   {!!profiles.data?.length&&<label className="db-local-picker">Local connection <select aria-label="Tenant" disabled={connecting} value={isManaged?"":proposed} onChange={e=>choose(e.target.value)}>{isManaged&&<option value="">Select local connection</option>}{profiles.data.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>}
+   {catalog.loading&&<p className="muted">Discovering tenants…</p>}
+   {catalog.error&&<p className="error" role="alert">{catalog.error} <button onClick={refreshCatalog}>Retry</button></p>}
+   {catalog.data?.enabled&&<div className="tenant-catalog"><div className="db-picker-tools"><input aria-label="Search tenants" placeholder="Find a tenant…" value={tenantSearch} onChange={e=>setTenantSearch(e.target.value)}/><small>{tenants.length} tenants</small><button onClick={refreshCatalog} disabled={catalog.loading||connecting}>Refresh catalog</button></div><div className="tenant-list">{tenants.map(t=><button type="button" aria-pressed={proposed==="managed:"+t.id} className={proposed==="managed:"+t.id?"selected":""} key={t.id} disabled={connecting} onClick={()=>choose("managed:"+t.id)}><span>{t.label}</span><small className={t.available?"good":"muted"}>{t.available?"Available":t.reason??"Unavailable"}</small></button>)}{!tenants.length&&<p className="empty">No matching tenants.</p>}</div></div>}
+   {selectedTenant&&!activeProfile&&<div className="db-requirements" aria-label="Connection requirements"><strong>{applicationMode?"Application credentials · restricted reads":"Dedicated database reader"}</strong>{applicationMode?<><p>Database identity may have write privileges. InfraLens executes only fixed SELECT queries in read-only transactions; this is not database-level least privilege.</p>{selectedTenant.available&&<label className="db-ack"><input type="checkbox" checked={applicationAcknowledged} disabled={connecting} onChange={e=>setApplicationAcknowledged(e.target.checked)}/> I am authorized to use this tenant's application credential for read-only analysis.</label>}</>:<small>Reader privileges are checked before browsing. No automatic credential fallback or provisioning.</small>}<details><summary>Connection details</summary><p>{selectedTenant.mode==="platform"?"Platform · existing SSM jump host and NAT route":selectedTenant.mode==="dedicated"?"Dedicated · existing SSM jump host":"Managed transport"} · {selectedTenant.available?"TLS and read-only transaction are verified before browsing.":"No approved connection policy. Network checks do not grant database access."}</p></details></div>}
+   {selectedTenant&&!selectedTenant.available&&!activeProfile&&<details className="db-diagnostics"><summary>Access diagnostics</summary><TenantAccessCheck key={selectedTenant.id} tenant={selectedTenant}/></details>}
+   {profiles.error&&<p role="alert" className="error">{profiles.error}</p>}
+   {profiles.data?.length===0&&!catalog.data?.enabled&&!catalog.loading&&<div className="notice"><strong>No tenant provider installed</strong><p>Install your organization’s local tenant provider once, then reopen Explorer. Local PostgreSQL profiles remain supported.</p></div>}
+  </div>}
   {connectError&&<p className="error" role="alert">{connectError}</p>}
-  {profiles.error&&<p role="alert" className="error">{profiles.error}</p>}
-  {profiles.data?.length===0&&!catalog.data?.enabled&&!catalog.loading&&<div className="notice"><strong>No tenant provider installed</strong><p>Install your organization’s local tenant provider once, then reopen Explorer. Local PostgreSQL profiles remain supported.</p><small>Credentials remain on the server. No database is queried until you click Connect.</small></div>}
-  {managed&&<p className="muted">Managed connection · {managed.label} · {managed.database} · {ready?(managed.authMode==="application-readonly"?"Connected · Restricted reads":"Connected · Read only"):overview.loading?"Checking connection…":"Connection unavailable"}</p>}
-  {profile&&<p className="muted">{profile.label} · 127.0.0.1:{profile.port} / {profile.database} · {ready?"Connected · Read only":overview.loading?"Connecting…":"Not connected"}</p>}
   {overview.error&&<p role="alert" className="error">{overview.error}</p>}
+  {managed?.authMode==="application-readonly"&&<p className="db-inline-warning">Restricted reads · Application credential may have database write privileges.</p>}
  </div>
- {managed&&<AssociationExport key={managed.token} profile={managed.id} session={managed.token} label={managed.label}/>}
+ {!activeProfile&&!connecting&&<div className="db-empty-state"><h2>Explore a tenant</h2><p>Select a connection to browse job titles, organizational units and their associations. No data is read before you connect.</p></div>}
+ {ready&&overview.data&&<>
+  {!managed&&<div className="metrics db-metrics"><article><small>ACTIVE JOB TITLES</small><strong>{overview.data.jobTitles?.toLocaleString()??"—"}</strong><small>Updated {dateLabel(overview.data.lastJobTitleUpdate)}</small></article><article><small>ORGANIZATIONAL UNITS</small><strong>{overview.data.units?.toLocaleString()??"—"}</strong><small>Updated {dateLabel(overview.data.lastUnitUpdate)}</small></article></div>}
+  {managed&&<AssociationExport key={managed.token} profile={managed.id} session={managed.token} label={managed.label}/>}
+  <div className={"db-record-layout"+(selected?" has-inspector":"")}>
+   <section className="panel db-records" aria-label="Tenant records">
+    <div className="db-record-toolbar"><div className="actions db-tabs" aria-label="Dataset">{(["job-titles","units"] as Kind[]).map(k=><button key={k} aria-pressed={kind===k} onClick={()=>changeKind(k)}>{label(k)}</button>)}</div>{!managed&&<button onClick={()=>{overview.refresh();rows.refresh();}}>Refresh</button>}{managed&&rows.error&&<button onClick={rows.refresh}>Retry page</button>}</div>
+    <form className="db-search" onSubmit={e=>{e.preventDefault();setQuery(search.trim());if(!managed)setPage(0);setSelected(undefined);}}><input aria-label="Search records" placeholder={managed?"Search this page…":"Search "+label(kind).toLowerCase()+"…"} value={search} maxLength={160} onChange={e=>{setSearch(e.target.value);if(managed){setQuery(e.target.value);setSelected(undefined);}}}/>{!managed&&<button type="submit">Search</button>}{(search||query)&&<button type="button" onClick={()=>{setSearch("");setQuery("");if(!managed)setPage(0);setSelected(undefined);}}>Clear</button>}</form>
+    {rows.error&&<p role="alert" className="error">{rows.error}</p>}{rows.loading&&<p role="status" className="muted">Loading {label(kind).toLowerCase()}…</p>}
+    {rows.data&&<><div className="table-scroll db-table"><table><thead><tr><th>Name</th>{!managed&&kind==="units"&&<th>Parent unit</th>}{!managed&&<th>{kind==="job-titles"?"Units":"Job titles"}</th>}<th>{kind==="job-titles"?"Status":"Type"}</th><th className="db-date">Last updated</th></tr></thead><tbody>{shownRows.map(r=><tr key={r.id} className={selected?.kind===kind&&selected.id===r.id?"selected":""}><td><button className="link" onClick={()=>setSelected({kind,id:r.id})}>{r.name}</button></td>{!managed&&kind==="units"&&<td>{r.parent_name??(r.parent_id!=null?"Parent #"+r.parent_id:"Root")}</td>}{!managed&&<td>{r.related_count??"—"}</td>}<td><span className={"db-record-status"+(kind==="job-titles"&&r.confirmed_at?" good":"")}>{kind==="job-titles"?r.confirmed_at?"Confirmed":"Not confirmed":r.is_core_business?"Core business":"Unit"}</span></td><td className="db-date">{dateLabel(r.updated_at)}</td></tr>)}</tbody></table></div>{!shownRows.length&&<p className="empty">{query&&managed?"No matches on this page.":"No records found."}</p>}<div className="db-pagination"><small>{managed?shownRows.length+" of "+rows.data.rows.length+" loaded · page "+(page+1):(rows.data.total??0).toLocaleString()+" matching records · page "+(page+1)}</small><div className="actions"><button disabled={page===0||rows.loading} onClick={()=>{setPage(n=>n-1);setSelected(undefined);}}>Previous</button><button disabled={rows.loading||(managed?!(rows.data.hasMore??((page+1)*50<(rows.data.total??0)))||page>=19:(page+1)*50>=(rows.data.total??0)||page>=10000)} onClick={()=>{setPage(n=>n+1);setSelected(undefined);}}>Next</button></div></div></>}
+    {managed&&<details className="db-read-limits"><summary>Browsing limits &amp; cache</summary><p>50 records per page · first 1,000 positions · search this page only. No exact counts or background database refresh. Session: 2 min idle / 15 min maximum; 60 query budget. Cached results may be stale; reconnect for a fresh read.</p></details>}
+   </section>
+   {selected&&<Inspector key={selected.kind+":"+selected.id} profile={activeProfile} session={session} kind={selected.kind} id={selected.id} onNavigate={(kind,id)=>{setKind(kind);setSearch("");setQuery("");setPage(0);setSelected({kind,id});}} onClose={()=>setSelected(undefined)}/>}
+  </div>
+ </>}
  {managed&&<SecurityActivity key={managed.token} profile={managed.id} session={managed.token} onExpired={()=>{clearRecords();void release();setConnectError("Managed session closed or expired. Connect again if needed.");}}/>}
- {ready&&overview.data&&<>{managed?<div className="notice"><strong>Restricted remote session</strong><p>50 records per page · first 1,000 positions · search this page only. Exact counts and background database refresh are disabled. Session: 2 min idle / 15 min maximum; 60 query budget. Previously loaded results are reused from memory for this session and may be stale. Reconnect for a fresh snapshot.</p></div>:<div className="metrics db-metrics"><article><small>ACTIVE JOB TITLES</small><strong>{overview.data.jobTitles?.toLocaleString()??"—"}</strong><small>Updated {dateLabel(overview.data.lastJobTitleUpdate)}</small></article><article><small>ORGANIZATIONAL UNITS</small><strong>{overview.data.units?.toLocaleString()??"—"}</strong><small>Updated {dateLabel(overview.data.lastUnitUpdate)}</small></article></div>}
- <div className="panel"><div className="toolbar wrap"><div className="actions">{(["job-titles","units"] as Kind[]).map(k=><button key={k} aria-pressed={kind===k} onClick={()=>changeKind(k)}>{label(k)}</button>)}</div>{!managed&&<button onClick={()=>{overview.refresh();rows.refresh();}}>Refresh</button>}{managed&&rows.error&&<button onClick={rows.refresh}>Retry page</button>}</div>
- <form className="toolbar wrap" onSubmit={e=>{e.preventDefault();setQuery(search.trim());if(!managed)setPage(0);setSelected(undefined);}}><input aria-label="Search records" placeholder={managed?"Search this page…":"Search "+label(kind).toLowerCase()+"…"} value={search} maxLength={160} onChange={e=>setSearch(e.target.value)}/><div className="actions"><button type="submit">Search</button>{query&&<button type="button" onClick={()=>{setSearch("");setQuery("");if(!managed)setPage(0);setSelected(undefined);}}>Clear</button>}</div></form>
- {rows.error&&<p role="alert" className="error">{rows.error}</p>}{rows.loading&&<p className="muted">Loading {label(kind).toLowerCase()}…</p>}
- {rows.data&&<><div className="table-scroll"><table><thead><tr><th>Name</th>{kind==="units"&&<th>Parent unit</th>}<th>{kind==="job-titles"?"Units":"Job titles"}</th><th>{kind==="job-titles"?"Status":"Type"}</th><th>Last updated</th></tr></thead><tbody>{rows.data.rows.filter(r=>!managed||r.name.toLowerCase().includes(query.toLowerCase())).map(r=><tr key={r.id} className={selected?.kind===kind&&selected.id===r.id?"selected":""}><td><button className="link" onClick={()=>setSelected({kind,id:r.id})}>{r.name}</button></td>{kind==="units"&&<td>{r.parent_name??"Root"}</td>}<td>{r.related_count??"—"}</td><td>{kind==="job-titles"?r.confirmed_at?"Confirmed":"Not confirmed":r.is_core_business?"Core business":"Unit"}</td><td>{dateLabel(r.updated_at)}</td></tr>)}</tbody></table></div>{!rows.data.rows.some(r=>!managed||r.name.toLowerCase().includes(query.toLowerCase()))&&<p className="empty">No records found.</p>}<div className="toolbar"><small>{managed?"Bounded page · "+rows.data.rows.filter(r=>r.name.toLowerCase().includes(query.toLowerCase())).length+" shown":(rows.data.total??0).toLocaleString()+" matching records"} · page {page+1}</small><div className="actions"><button disabled={page===0} onClick={()=>{setPage(n=>n-1);setSelected(undefined);}}>Previous</button><button disabled={rows.loading||(managed?!(rows.data.hasMore??((page+1)*50<(rows.data.total??0)))||page>=19:(page+1)*50>=(rows.data.total??0)||page>=10000)} onClick={()=>{setPage(n=>n+1);setSelected(undefined);}}>Next</button></div></div></>}
- </div>{selected&&<Inspector key={selected.kind+":"+selected.id} profile={activeProfile} session={session} kind={selected.kind} id={selected.id} onNavigate={(kind,id)=>{setKind(kind);setSearch("");setQuery("");setPage(0);setSelected({kind,id});}} onClose={()=>setSelected(undefined)}/>}</>}
  </section>;
 }

@@ -280,3 +280,7 @@ A compatible private provider may advertise `application-readonly` for an explic
 ### Connection performance
 
 Security & Activity shows measured connection timings from the local core and compatible provider (discovery, identity, transport, credential lookup, preflight, overview and total). The elapsed connection indicator does not poll AWS. The provider may reuse short-lived topology metadata, but verifies fresh RDS endpoint, jump availability, security-group ingress, identity and TLS. No credentials are cached on disk; query and session limits remain unchanged. Transport and credential lookup may overlap, so their times are not additive.
+
+### Database workspace layout
+
+The connected tenant header replaces the full catalog until Switch tenant is selected. Managed records remain the primary view, with page-local live filtering, an adjacent inspector on wide layouts and stacked details on mobile. Export, access diagnostics and session activity use collapsed disclosures; session expiry monitoring remains mounted. Remote tables omit unavailable exact relationship counts. No query budget, authorization, read-only, TLS or export policy is changed. Catalog refresh explicitly requests fresh metadata.

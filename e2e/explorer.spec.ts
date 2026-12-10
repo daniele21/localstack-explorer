@@ -136,6 +136,7 @@ test("database profiles require explicit connect and switch without retaining pr
  await page.getByRole("button",{name:"Data Scientist",exact:true}).click();
  await page.getByRole("button",{name:/Engineering ↗/}).click();
  await expect(page.getByRole("heading",{name:"Engineering",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Switch tenant"}).click();
  await page.getByRole("combobox",{name:"Tenant"}).selectOption("b");
  await expect(page.getByRole("button",{name:"Data Scientist",exact:true})).toHaveCount(0);
  await page.getByRole("button",{name:"Connect",exact:true}).click();
@@ -164,10 +165,15 @@ test("managed catalog search, explicit connection, tenant switching and disconne
  await page.getByRole("button",{name:"Connect",exact:true}).click();
  await expect(page.getByRole("button",{name:"Alpha role",exact:true})).toBeVisible();
  await expect(page.getByRole("heading",{name:"Security & Activity"})).toBeVisible();
- await expect(page.getByText("2 / 60",{exact:true})).toBeVisible();
+ await expect(page.getByText("2 / 60 queries",{exact:true})).toBeVisible();
+ await expect(page.getByRole("textbox",{name:"Search tenants"})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"Refresh activity"})).not.toBeVisible();
+ await page.locator(".db-security-disclosure > summary").click();
  await expect(page.getByText("Connection timing · 3.2 s")).toBeVisible();
+ await page.getByText("Connection timing · 3.2 s").click();
  await expect(page.getByText("Topology cache",{exact:false})).toContainText("Hit");
  await page.getByRole("button",{name:"Refresh activity"}).click();
+ await page.getByRole("button",{name:"Switch tenant"}).click();
  await page.getByRole("textbox",{name:"Search tenants"}).fill("Beta");
  await page.getByRole("button",{name:"Beta Available"}).click();
  await expect(page.getByRole("button",{name:"Alpha role",exact:true})).toHaveCount(0);
@@ -193,6 +199,7 @@ test("blocked tenant can be selected for explicit metadata checks but never conn
  await expect(page.getByLabel("Connection requirements")).toContainText("Dedicated database reader");
  await expect(page.getByLabel("Connection requirements")).toContainText("No automatic credential fallback or provisioning");
  expect(inspections).toBe(0);
+ await page.getByText("Access diagnostics",{exact:true}).click();
  await page.getByRole("button",{name:"Run access checks"}).click();
  await expect(page.getByText("Platform transport not qualified; no tunnel attempted")).toBeVisible();
  expect(inspections).toBe(1);expect(connects).toBe(0);
@@ -217,7 +224,7 @@ test("application-mode tenant requires explicit acknowledgment before connecting
  await page.getByRole("checkbox",{name:/I am authorized to use this tenant/}).check();
  await connect.click();
  await expect(page.getByRole("button",{name:"Fixture role",exact:true})).toBeVisible();
- await expect(page.getByText("Application credential · read-only transactions enforced by the client; database write privileges are not excluded.")).toBeVisible();
+ await expect(page.getByText("Restricted reads · Application credential may have database write privileges.")).toBeVisible();
  expect(connects).toBe(1);
 });
 
@@ -237,10 +244,40 @@ test("full association export works before any association pages are loaded",asy
  await page.goto("/#tab=databases");
  await page.getByRole("button",{name:"Fixture Available"}).click();
  await page.getByRole("button",{name:"Connect",exact:true}).click();
+ await page.getByText("Export associations CSV",{exact:true}).click();
  const button=page.getByRole("button",{name:"Download all CSV"});
  await expect(button).toBeDisabled();expect(exports).toBe(0);
  await page.getByRole("checkbox",{name:/I am authorized to save/}).check();
  const download=page.waitForEvent("download");await button.click();
  expect((await download).suggestedFilename()).toBe("associations-fixture.csv");
  await expect(page.getByText("725 associations exported · complete traversal")).toBeVisible();expect(exports).toBe(1);
+});
+
+test("database workspace keeps browsing primary and fits mobile without overflow",async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.route("**/api/db/**",async route=>{
+  const u=new URL(route.request().url());
+  if(u.pathname.endsWith("/profiles"))return route.fulfill({json:[]});
+  if(u.pathname.endsWith("/catalog"))return route.fulfill({json:{enabled:true,tenants:[{id:"fixture",label:"Fixture",available:true}]}});
+  if(u.pathname.endsWith("/connect"))return route.fulfill({json:{id:"fixture",label:"Fixture",token:"fixture-token",database:"postgres"}});
+  if(u.pathname.endsWith("/overview"))return route.fulfill({json:{database:"postgres",readOnly:true}});
+  if(u.pathname.endsWith("/records"))return route.fulfill({json:{rows:[{id:1,name:"Long synthetic organizational role name for responsive layout"},{id:2,name:"Finance Manager"}],hasMore:false}});
+  if(u.pathname.endsWith("/detail"))return route.fulfill({json:{record:{id:2,name:"Finance Manager"},related:[{id:3,name:"Finance"}]}});
+  if(u.pathname.endsWith("/activity"))return route.fulfill({json:{active:true,startedAt:Date.now(),idleDeadline:Date.now()+120000,deadline:Date.now()+900000,tlsVerified:true,readOnlyVerified:true,usage:{queries:1,maxQueries:60,pending:0,started:1,completed:1,failed:0,cancelled:0,blocked:0,rows:2,bytes:100,durationMs:10,events:[]}}});
+  return route.fulfill({json:{closed:true}});
+ });
+ await page.goto("/#tab=databases");
+ await page.getByRole("button",{name:"Fixture Available"}).click();
+ await page.getByRole("button",{name:"Connect",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Finance Manager",exact:true})).toBeVisible();
+ await expect(page.getByRole("button",{name:"Download all CSV"})).not.toBeVisible();
+ await expect(page.getByRole("button",{name:"Refresh activity"})).not.toBeVisible();
+ await page.getByRole("textbox",{name:"Search records"}).fill("Finance");
+ await expect(page.getByRole("button",{name:/Long synthetic/})).toHaveCount(0);
+ await page.getByRole("button",{name:"Finance Manager",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Finance Manager",exact:true})).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+ await page.screenshot({path:"test-results/brand-databases-mobile.png",fullPage:true});
+ await page.setViewportSize({width:1440,height:900});
+ await page.screenshot({path:"test-results/brand-databases-desktop.png",fullPage:true});
 });

@@ -18,14 +18,15 @@ export function SecurityActivity({profile,session,onExpired}:{profile:string;ses
  const data=snapshot.data?.active===true?snapshot.data:undefined;
  const usage=data?.usage;
  return <section className="panel security-activity" aria-label="Security and activity">
-  <div className="toolbar wrap"><div><div className="eyebrow">MANAGED SESSION</div><h2>Security &amp; Activity</h2></div><button onClick={snapshot.refresh}>Refresh activity</button></div>
+  <details className="db-security-disclosure"><summary><h2>Security &amp; Activity</h2><span className="db-security-summary">{data&&usage?<><span className={data.readOnlyVerified?"good":"bad"}>{data.readOnlyVerified?"Read-only transaction":"Unverified"}</span><span>{usage.queries} / {usage.maxQueries} queries</span><span>Idle {remaining(data.idleDeadline-now)}</span></>:<span>Session status</span>}</span></summary>
+  <div className="toolbar wrap"><small>Session diagnostics</small><button onClick={snapshot.refresh}>Refresh activity</button></div>
   <p className="muted">Local memory only. Activity refresh never queries the database, contacts AWS or extends the session.</p>
   {snapshot.error&&<p className="error" role="alert">Activity unavailable: {snapshot.error}</p>}
   {!data&&!snapshot.error&&<p className="muted">Waiting for session status…</p>}
   {data&&usage&&<>
    <div className="security-status"><span className={data.readOnlyVerified?"good":"bad"}>{data.readOnlyVerified?"✓ Read-only transaction verified":"Read-only unverified"}</span><span className={data.tlsVerified?"good":"bad"}>{data.tlsVerified?"✓ TLS identity verified":"TLS identity unverified"}</span><span>IAM least privilege: not verified</span></div>
    {data.authMode==="application-readonly"&&<p className="notice">Application credential · read-only transactions enforced by the client; database write privileges are not excluded.</p>}
-   {data.connectionTiming&&<details open><summary>Connection timing · {duration(data.connectionTiming.totalMs)}</summary>
+   {data.connectionTiming&&<details><summary>Connection timing · {duration(data.connectionTiming.totalMs)}</summary>
     <div className="security-lease">
      <span>Catalog <strong>{duration(data.connectionTiming.catalogMs)}</strong></span>
      {(["discoveryMs","identityMs","transportMs","credentialMs","preflightMs","providerTotalMs"] as const).map((key,i)=>data.connectionTiming?.[key]!==undefined&&<span key={key}>{["Tenant discovery","AWS identity","SSM & network","Credential lookup","PostgreSQL preflight","Provider total"][i]} <strong>{duration(data.connectionTiming[key]!)}</strong></span>)}
@@ -46,5 +47,6 @@ export function SecurityActivity({profile,session,onExpired}:{profile:string;ses
     <div className="table-scroll"><table className="security-log"><thead><tr><th>Operation</th><th>Time</th><th>Result</th><th>Elapsed</th><th>Rows</th></tr></thead><tbody>{[...usage.events].reverse().map(e=><tr key={e.sequence}><td>{names[e.operation]}</td><td>{new Date(e.at).toLocaleTimeString()}</td><td className={["completed","cached","coalesced"].includes(e.outcome)?"good":"muted"}>{e.outcome}</td><td>{duration(e.durationMs)}</td><td>{e.rows}</td></tr>)}</tbody></table></div>
    </details>
   </>}
+  </details>
  </section>;
 }
