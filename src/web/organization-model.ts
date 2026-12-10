@@ -7,9 +7,9 @@ export const emptyOrganization=():OrganizationData=>({units:[],jobs:[],associati
 export function organizationIndex(data:OrganizationData){
  const units=new Map(data.units.map(u=>[u.id,u])),jobs=new Map(data.jobs.map(j=>[j.id,j]));
  const rolesByUnit=new Map<number,Set<number>>(),unitsByRole=new Map<number,Set<number>>();
- const pairs=new Map<string,OrgAssociation>();
+ const pairs=new Map<string,OrgAssociation>(),unitNames=new Map<number,string>(),jobNames=new Map<number,string>();
  for(const a of data.associations){
-  pairs.set(a.unitId+":"+a.jobId,a);
+  pairs.set(a.unitId+":"+a.jobId,a);unitNames.set(a.unitId,a.unit);jobNames.set(a.jobId,a.job);
   if(!rolesByUnit.has(a.unitId))rolesByUnit.set(a.unitId,new Set());
   if(!unitsByRole.has(a.jobId))unitsByRole.set(a.jobId,new Set());
   rolesByUnit.get(a.unitId)!.add(a.jobId);unitsByRole.get(a.jobId)!.add(a.unitId);
@@ -39,7 +39,7 @@ export function organizationIndex(data:OrganizationData){
  const sort=(ids:number[])=>ids.sort((a,b)=>units.get(a)!.name.localeCompare(units.get(b)!.name)||a-b);
  sort(roots);sort(unresolved);children.forEach(sort);
  const count=(id:number,kind:"unit"|"job")=>(kind==="unit"?rolesByUnit:unitsByRole).get(id)?.size??0;
- const name=(id:number,kind:"unit"|"job")=>(kind==="unit"?units:jobs).get(id)?.name??(kind==="unit"?data.associations.find(a=>a.unitId===id)?.unit:data.associations.find(a=>a.jobId===id)?.job)??"#"+id;
+ const name=(id:number,kind:"unit"|"job")=>(kind==="unit"?units:jobs).get(id)?.name??(kind==="unit"?unitNames:jobNames).get(id)??"#"+id;
  const breadcrumb=(id:number)=>{const path:OrgUnit[]=[],seen=new Set<number>();let u=units.get(id);while(u&&!seen.has(u.id)){path.push(u);seen.add(u.id);u=u.parent_id==null?undefined:units.get(u.parent_id);}return path.reverse();};
  const visible=(expanded:Set<number>,includeUnresolved=false)=>{const out:{id:number;depth:number}[]=[],seen=new Set<number>(),stack=[...(includeUnresolved?unresolved:roots)].reverse().map(id=>({id,depth:0}));while(stack.length){const item=stack.pop()!;if(seen.has(item.id))continue;seen.add(item.id);out.push(item);if(expanded.has(item.id))for(const id of [...(children.get(item.id)??[])].reverse())stack.push({id,depth:item.depth+1});}return out;};
  return {units,jobs,pairs:[...pairs.values()],rolesByUnit,unitsByRole,roots,unresolved,children,issues,count,name,breadcrumb,visible};

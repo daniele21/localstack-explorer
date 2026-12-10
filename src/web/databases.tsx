@@ -4,6 +4,7 @@ import {TenantAccessCheck} from "./tenant-access-check";
 import {useResource} from "./useResource";
 import {SecurityActivity} from "./security-activity";
 import {AssociationExport} from "./association-export";
+import {OrganizationWorkspace} from "./organization-workspace";
 type Profile={id:string;label:string;port:number;database:string;sslmode:string};
 type Kind="job-titles"|"units";
 type AuthMode="reader"|"application-readonly";
@@ -36,6 +37,7 @@ export function Databases(){
  const catalog=useResource(s=>{const refresh=forceCatalog.current;forceCatalog.current=false;return api<Catalog>("db/catalog",refresh?{refresh:"1"}:{},s);},"db-catalog");
  const refreshCatalog=()=>{forceCatalog.current=true;catalog.refresh();};
  const [pickerOpen,setPickerOpen]=useState(false);
+ const [workspace,setWorkspace]=useState<"quick"|"organization">("quick");
  const [tenantSearch,setTenantSearch]=useState("");
  const [managed,setManaged]=useState<Managed>();
  const lease=useRef<Managed|undefined>(undefined);
@@ -66,8 +68,8 @@ export function Databases(){
  useEffect(()=>()=>{connection.current?.abort();void release();},[]);
  const overview=useResource(s=>activeProfile?api<Overview>("db/overview",{profile:activeProfile,session},s):Promise.resolve(undefined),JSON.stringify([activeProfile,session]));
  const ready=!!activeProfile&&overview.data?.readOnly===true&&!overview.error;
- const rows=useResource(s=>ready?api<Page>("db/records",{profile:activeProfile,session,dataset:kind,search:managed?"":query,page:String(page)},s):Promise.resolve(undefined),JSON.stringify([activeProfile,session,ready,kind,managed?"":query,page]));
- function clearRecords(){setPickerOpen(false);setActive("");setManaged(undefined);setSelected(undefined);setSearch("");setQuery("");setPage(0);setKind("job-titles");}
+ const rows=useResource(s=>ready&&workspace==="quick"?api<Page>("db/records",{profile:activeProfile,session,dataset:kind,search:managed?"":query,page:String(page)},s):Promise.resolve(undefined),JSON.stringify([activeProfile,session,ready,workspace,kind,managed?"":query,page]));
+ function clearRecords(){setWorkspace("quick");setPickerOpen(false);setActive("");setManaged(undefined);setSelected(undefined);setSearch("");setQuery("");setPage(0);setKind("job-titles");}
  function choose(id:string){if(id===proposed&&activeProfile){setPickerOpen(false);return;}setApplicationAcknowledged(false);setChoice(id);clearRecords();setConnectError("");void release();}
  async function connect(){
   if(connecting||(applicationMode&&!applicationAcknowledged))return;
@@ -115,8 +117,9 @@ export function Databases(){
  {!activeProfile&&!connecting&&<div className="db-empty-state"><h2>Explore a tenant</h2><p>Select a connection to browse job titles, organizational units and their associations. No data is read before you connect.</p></div>}
  {ready&&overview.data&&<>
   {!managed&&<div className="metrics db-metrics"><article><small>ACTIVE JOB TITLES</small><strong>{overview.data.jobTitles?.toLocaleString()??"—"}</strong><small>Updated {dateLabel(overview.data.lastJobTitleUpdate)}</small></article><article><small>ORGANIZATIONAL UNITS</small><strong>{overview.data.units?.toLocaleString()??"—"}</strong><small>Updated {dateLabel(overview.data.lastUnitUpdate)}</small></article></div>}
-  {managed&&<AssociationExport key={managed.token} profile={managed.id} session={managed.token} label={managed.label}/>}
-  <div className={"db-record-layout"+(selected?" has-inspector":"")}>
+  {managed&&<div className="org-workspace-toolbar"><div className="actions"><button aria-pressed={workspace==="quick"} onClick={()=>setWorkspace("quick")}>Quick browse</button><button className="org-workspace-choice" aria-pressed={workspace==="organization"} onClick={()=>setWorkspace("organization")}>Organization explorer</button></div><AssociationExport key={managed.token} profile={managed.id} session={managed.token} label={managed.label}/></div>}
+  {managed&&<div hidden={workspace!=="organization"}><OrganizationWorkspace key={managed.token} profile={managed.id} session={managed.token}/></div>}
+  {workspace==="quick"&&<div className={"db-record-layout"+(selected?" has-inspector":"")}>
    <section className="panel db-records" aria-label="Tenant records">
     <div className="db-record-toolbar"><div className="actions db-tabs" aria-label="Dataset">{(["job-titles","units"] as Kind[]).map(k=><button key={k} aria-pressed={kind===k} onClick={()=>changeKind(k)}>{label(k)}</button>)}</div>{!managed&&<button onClick={()=>{overview.refresh();rows.refresh();}}>Refresh</button>}{managed&&rows.error&&<button onClick={rows.refresh}>Retry page</button>}</div>
     <form className="db-search" onSubmit={e=>{e.preventDefault();setQuery(search.trim());if(!managed)setPage(0);setSelected(undefined);}}><input aria-label="Search records" placeholder={managed?"Search this page…":"Search "+label(kind).toLowerCase()+"…"} value={search} maxLength={160} onChange={e=>{setSearch(e.target.value);if(managed){setQuery(e.target.value);setSelected(undefined);}}}/>{!managed&&<button type="submit">Search</button>}{(search||query)&&<button type="button" onClick={()=>{setSearch("");setQuery("");if(!managed)setPage(0);setSelected(undefined);}}>Clear</button>}</form>
@@ -125,7 +128,7 @@ export function Databases(){
     {managed&&<details className="db-read-limits"><summary>Browsing limits &amp; cache</summary><p>50 records per page · first 1,000 positions · search this page only. No exact counts or background database refresh. Session: 2 min idle / 15 min maximum; 60 query budget. Cached results may be stale; reconnect for a fresh read.</p></details>}
    </section>
    {selected&&<Inspector key={selected.kind+":"+selected.id} profile={activeProfile} session={session} kind={selected.kind} id={selected.id} onNavigate={(kind,id)=>{setKind(kind);setSearch("");setQuery("");setPage(0);setSelected({kind,id});}} onClose={()=>setSelected(undefined)}/>}
-  </div>
+  </div>}
  </>}
  {managed&&<SecurityActivity key={managed.token} profile={managed.id} session={managed.token} onExpired={()=>{clearRecords();void release();setConnectError("Managed session closed or expired. Connect again if needed.");}}/>}
  </section>;

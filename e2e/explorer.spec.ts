@@ -281,3 +281,43 @@ test("database workspace keeps browsing primary and fits mobile without overflow
  await page.setViewportSize({width:1440,height:900});
  await page.screenshot({path:"test-results/brand-databases-desktop.png",fullPage:true});
 });
+
+test("organization explorer loads explicitly, shows hierarchy and cross-unit relations from index",async({page})=>{
+ let indexReads=0;const pairs=[{unitId:1,jobId:7,unit:"Corporate",job:"Analyst"},{unitId:2,jobId:7,unit:"Finance",job:"Analyst"}];
+ await page.route("**/api/db/**",async route=>{
+  const u=new URL(route.request().url()),p=u.pathname;
+  if(p.endsWith("/profiles"))return route.fulfill({json:[]});
+  if(p.endsWith("/catalog"))return route.fulfill({json:{enabled:true,tenants:[{id:"fixture",label:"Fixture",available:true}]}});
+  if(p.endsWith("/connect"))return route.fulfill({json:{id:"fixture",label:"Fixture",token:"fixture-token",database:"postgres"}});
+  if(p.endsWith("/overview"))return route.fulfill({json:{database:"postgres",readOnly:true}});
+  if(p.endsWith("/records"))return route.fulfill({json:{rows:[],hasMore:false}});
+  if(p.endsWith("/organization-page")){indexReads++;expect(route.request().headers()["x-explorer-intent"]).toBe("organization-index");return route.fulfill({json:{rows:u.searchParams.get("dataset")==="units"?[{id:1,name:"Corporate",parent_id:null},{id:2,name:"Finance",parent_id:1}]:u.searchParams.get("dataset")==="job-titles"?[{id:7,name:"Analyst"},{id:8,name:"Unassigned"}]:pairs,hasMore:false}});}
+  if(p.endsWith("/activity"))return route.fulfill({json:{active:true,startedAt:Date.now(),idleDeadline:Date.now()+120000,deadline:Date.now()+900000,tlsVerified:true,readOnlyVerified:true,usage:{queries:1,maxQueries:60,pending:0,started:1,completed:1,failed:0,cancelled:0,blocked:0,rows:0,bytes:0,durationMs:0,events:[]}}});
+  return route.fulfill({json:{closed:true}});
+ });
+ await page.goto("/#tab=databases");
+ await page.getByRole("button",{name:"Fixture Available"}).click();
+ await page.getByRole("button",{name:"Connect",exact:true}).click();
+ await page.getByRole("button",{name:"Organization explorer"}).click();
+ expect(indexReads).toBe(0);
+ await page.getByRole("button",{name:"Load organization",exact:true}).click();
+ await expect(page.getByText("Complete coverage",{exact:true})).toBeVisible();expect(indexReads).toBe(3);
+ await page.getByRole("button",{name:"Organization",exact:true}).click();
+ await page.getByRole("button",{name:"Expand Corporate"}).click();
+ await page.getByRole("button",{name:"▦Finance",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Finance",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:/Analyst.*2 units/}).click();
+ await expect(page.getByRole("heading",{name:"Analyst",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"← Back"}).click();
+ await expect(page.getByRole("heading",{name:"Finance",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Close detail"}).click();
+ await page.getByRole("button",{name:"Job titles",exact:true}).click();
+ await page.getByLabel("Role association filter").selectOption("multi");
+ await expect(page.getByRole("button",{name:"Analyst",exact:true})).toBeVisible();
+ await expect(page.getByRole("button",{name:"Unassigned",exact:true})).toHaveCount(0);
+ await page.getByRole("button",{name:"Associations",exact:true}).click();
+ await page.getByRole("button",{name:"Matrix",exact:true}).click();
+ await expect(page.locator(".org-matrix-cell.cross")).toHaveCount(2);
+ expect(indexReads).toBe(3);
+ await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
