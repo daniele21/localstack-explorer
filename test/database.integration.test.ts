@@ -49,3 +49,19 @@ test("read-only transaction rejects persistent writes even for a privileged fixt
  }
  const after=await exec("psql",[...args,"BEGIN READ ONLY; SELECT name FROM public.job_title WHERE id=1; ROLLBACK;"],{env,timeout:5000});assert.equal(after.stdout.trim(),baseline.stdout.trim());
 });
+
+test("organization index reads real disposable fixture and reuses association export cache",{skip:process.env.EXPLORER_DB_INTEGRATION!=="1",timeout:60000},async()=>{
+ const db=createDatabaseBrowser(readProfiles(),undefined,true);
+ try{
+  const units=await db.organizationPage("demo-a","units");
+  const jobs=await db.organizationPage("demo-a","job-titles");
+  const links=await db.organizationPage("demo-a","associations");
+  assert.equal(units.hasMore,false);assert.equal(units.rows.length,2);assert.equal(units.rows[1].parent_id,1);
+  assert.equal(jobs.rows.length,1);assert.equal(jobs.rows[0].name,"Data Scientist");
+  assert.deepEqual(links.rows,[{unitId:2,jobId:1,unit:"Data & AI",job:"Data Scientist"}]);
+  const before=db.usage().queries;
+  const result=await db.exportAllAssociations("demo-a",new AbortController().signal);
+  assert.equal(result.count,1);assert.equal(db.usage().queries,before);
+  assert.equal((await db.organizationPage("demo-b","job-titles")).rows[0].name,"Software Engineer");
+ }finally{await db.shutdown();}
+});
