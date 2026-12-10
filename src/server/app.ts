@@ -40,6 +40,11 @@ export function createApp(config: Config, clients = createClients(config), provi
   api.post("/db/inspect",async(req,res)=>{res.json(await provider.inspect(param(req,"id")!));});
   api.post("/db/connect",async(req,res)=>{const controller=new AbortController();res.once("close",()=>{if(!res.writableEnded)controller.abort();});res.json(await provider.connect(param(req,"id")!,controller.signal,param(req,"applicationAcknowledged",false)==="1"));});
   api.post("/db/disconnect",async(req,res)=>{await provider.close(param(req,"session")!);res.json({closed:true});});
+  api.get("/db/organization-page",async(req,res)=>{
+    const id=param(req,"profile")!,token=param(req,"session")!;
+    if(req.get("x-explorer-intent")!=="organization-index")throw new BadRequest("Explicit organization load required");
+    res.json(await provider.browser(id,token).organizationPage(id,param(req,"dataset")!,param(req,"after",false),param(req,"afterJob",false)));
+  });
   api.get("/db/associations",async(req,res)=>{
     const id=param(req,"profile")!,token=param(req,"session")!;
     res.json(await provider.browser(id,token).associations(id,param(req,"page",false)??"0"));

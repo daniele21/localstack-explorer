@@ -1,4 +1,4 @@
-export type ReadOperation="overview"|"associations-export"|"associations-page"|"job-titles-page"|"units-page"|"job-title-detail"|"unit-detail";
+export type ReadOperation="overview"|"organization-index"|"associations-export"|"associations-page"|"job-titles-page"|"units-page"|"job-title-detail"|"unit-detail";
 export type ActivityEvent={sequence:number;at:number;operation:ReadOperation;outcome:"completed"|"failed"|"cancelled"|"blocked"|"cached"|"coalesced";durationMs:number;rows:number;bytes:number};
 export function createReadActivity(){
  let sequence=0,started=0,completed=0,failed=0,cancelled=0,blocked=0,rows=0,bytes=0,durationMs=0;

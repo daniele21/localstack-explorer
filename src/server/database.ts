@@ -90,6 +90,19 @@ export function fullAssociationsSQL(after?:Pick<Association,"unitId"|"jobId">){
  const cursor=after?" AND (l.unit_id,l.job_title_id) > ("+boundedInt(String(after.unitId),2147483647)+","+boundedInt(String(after.jobId),2147483647)+")":"";
  return `SELECT json_build_object('rows',coalesce(json_agg(x ORDER BY x."unitId",x."jobId"),'[]'::json)) FROM (SELECT u.id AS "unitId",j.id AS "jobId",u.name AS unit,j.name AS job FROM ${links} l JOIN ${units} u ON u.id=l.unit_id JOIN ${titles} j ON j.id=l.job_title_id WHERE j.deleted_at IS NULL${cursor} ORDER BY l.unit_id,l.job_title_id LIMIT ${EXPORT_PAGE+1}) x`;
 }
+export type OrganizationDataset="units"|"job-titles"|"associations";
+export function organizationPageSQL(kind:string,rawAfter?:string,rawJob?:string){
+ if(kind==="associations"){
+  if((rawAfter===undefined)!==(rawJob===undefined))throw Error("Incomplete association cursor");
+  return fullAssociationsSQL(rawAfter===undefined?undefined:{unitId:boundedInt(rawAfter,2147483647),jobId:boundedInt(rawJob!,2147483647)});
+ }
+ if(rawJob!==undefined||!["units","job-titles"].includes(kind))throw Error("Unknown organization dataset or cursor");
+ const after=rawAfter===undefined?undefined:boundedInt(rawAfter,2147483647);
+ const isUnit=kind==="units",alias=isUnit?"u":"j";
+ const fields=isUnit?"u.id,u.name,u.parent_id,u.is_core_business":"j.id,j.name,j.confirmed_at";
+ const where=[...(!isUnit?["j.deleted_at IS NULL"]:[]),...(after===undefined?[]:[alias+".id > "+after])];
+ return `SELECT json_build_object('rows',coalesce(json_agg(x ORDER BY x.id),'[]'::json)) FROM (SELECT ${fields} FROM ${isUnit?units:titles} ${alias}${where.length?" WHERE "+where.join(" AND "):""} ORDER BY ${alias}.id LIMIT ${EXPORT_PAGE+1}) x`;
+}
 export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env.EXPLORER_PSQL??"psql",strict=false){
  let tail:Promise<unknown>=Promise.resolve(),pending=0,used=0;
  const controller=new AbortController();
@@ -191,6 +204,20 @@ export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env
  }
  return {
   exportAllAssociations,
+  organizationPage:async(id:string,kind:string,after?:string,afterJob?:string)=>{
+   if(!strict||controller.signal.aborted)throw Error("Active managed session required.");
+   const sql=organizationPageSQL(kind,after,afterJob);
+   const result=await guarded(id,sql,kind==="associations"?"associations-export":"organization-index");
+   if(!Array.isArray(result?.rows)||result.rows.length>EXPORT_PAGE+1)throw Error("Invalid organization page");
+   let previous=after===undefined?-1:Number(after);
+   const rows=kind==="associations"?checkedExportPage(result,after===undefined?undefined:{unitId:Number(after),jobId:Number(afterJob)}):result.rows;
+   if(kind!=="associations")for(const r of rows){
+    if(!r||!Number.isSafeInteger(r.id)||r.id<=previous||r.id>2147483647||typeof r.name!=="string"||(kind==="units"&&r.parent_id!=null&&(!Number.isSafeInteger(r.parent_id)||r.parent_id<0||r.parent_id>2147483647)))throw Error("Invalid organization row");
+    previous=r.id;
+   }
+   const batch=rows.slice(0,EXPORT_PAGE),last=batch.at(-1);
+   return {rows:batch,hasMore:rows.length>EXPORT_PAGE,...(last?{next:kind==="associations"?{after:String(last.unitId),afterJob:String(last.jobId)}:{after:String(last.id)}}:{})};
+  },
   profiles:()=>profiles.map(({id,label,port,database,sslmode})=>({id,label,port,database,sslmode})),
   overview:(id:string)=>guarded(id,strict?managedOverviewSQL:overviewSQL,"overview"),
   records:async(id:string,kind:Dataset,query:string,page:string)=>{const result=await guarded(id,strict?managedRecordsSQL(kind,query,page):recordsSQL(kind,query,page),kind==="job-titles"?"job-titles-page":"units-page");return strict?{rows:result.rows.slice(0,PAGE),hasMore:result.rows.length>PAGE&&Number(page)<MANAGED_MAX_PAGE}:result;},
