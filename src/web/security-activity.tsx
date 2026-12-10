@@ -21,7 +21,7 @@ export function SecurityActivity({profile,session,onExpired}:{profile:string;ses
   {snapshot.error&&<p className="error" role="alert">Activity unavailable: {snapshot.error}</p>}
   {!data&&!snapshot.error&&<p className="muted">Waiting for session status…</p>}
   {data&&usage&&<>
-   <div className="security-status"><span className={data.readOnlyVerified?"good":"bad"}>{data.readOnlyVerified?"✓ Read-only verified":"Read-only unverified"}</span><span className={data.tlsVerified?"good":"bad"}>{data.tlsVerified?"✓ TLS identity verified":"TLS identity unverified"}</span><span>IAM least privilege: not verified</span></div>
+   <div className="security-status"><span className={data.readOnlyVerified?"good":"bad"}>{data.readOnlyVerified?"✓ Read-only transaction verified":"Read-only unverified"}</span><span className={data.tlsVerified?"good":"bad"}>{data.tlsVerified?"✓ TLS identity verified":"TLS identity unverified"}</span><span>IAM least privilege: not verified</span></div>
    <div className="security-metrics">
     <article><small>Query budget used</small><strong>{usage.queries} / {usage.maxQueries}</strong><progress value={usage.queries} max={usage.maxQueries}/></article>
     <article><small>Reads avoided</small><strong>{(usage.cacheHits??0)+(usage.coalesced??0)}</strong><small>{usage.cacheHits??0} cache hits · {usage.coalesced??0} shared requests</small></article>

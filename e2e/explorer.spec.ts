@@ -187,7 +187,10 @@ test("blocked tenant can be selected for explicit metadata checks but never conn
  });
  await page.goto("/#tab=databases");
  await page.getByRole("button",{name:"Candidate Not approved"}).click();
- await expect(page.getByRole("button",{name:"Connect",exact:true})).toBeDisabled();expect(inspections).toBe(0);
+ await expect(page.getByRole("button",{name:"Connect",exact:true})).toBeDisabled();
+ await expect(page.getByLabel("Connection requirements")).toContainText("Dedicated database reader required");
+ await expect(page.getByLabel("Connection requirements")).toContainText("Application credentials are not supported");
+ expect(inspections).toBe(0);
  await page.getByRole("button",{name:"Run access checks"}).click();
  await expect(page.getByText("Platform transport not qualified; no tunnel attempted")).toBeVisible();
  expect(inspections).toBe(1);expect(connects).toBe(0);
