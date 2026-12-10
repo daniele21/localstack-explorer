@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {api} from "./api";
 import {useResource} from "./useResource";
 import type {ActivityEvent} from "../server/read-activity";
-type Snapshot={active:false}|{active:true;startedAt:number;idleDeadline:number;deadline:number;tlsVerified:boolean;readOnlyVerified:boolean;usage:{queries:number;maxQueries:number;pending:number;cacheHits:number;coalesced:number;cacheEntries:number;cacheBytes:number;started:number;completed:number;failed:number;cancelled:number;blocked:number;rows:number;bytes:number;durationMs:number;events:ActivityEvent[]}};
+type Snapshot={active:false}|{active:true;startedAt:number;idleDeadline:number;deadline:number;tlsVerified:boolean;readOnlyVerified:boolean;authMode?:"reader"|"application-readonly";usage:{queries:number;maxQueries:number;pending:number;cacheHits:number;coalesced:number;cacheEntries:number;cacheBytes:number;started:number;completed:number;failed:number;cancelled:number;blocked:number;rows:number;bytes:number;durationMs:number;events:ActivityEvent[]}};
 const names:Record<ActivityEvent["operation"],string>={"overview":"Connection metadata","associations-page":"Associations · page","job-titles-page":"Job titles · page","units-page":"Units · page","job-title-detail":"Job title · detail","unit-detail":"Unit · detail"};
 const duration=(ms:number)=>ms<1000?ms+" ms":(ms/1000).toFixed(1)+" s";
 const bytes=(n:number)=>n<1024?n+" B":(n/1024).toFixed(1)+" KiB";
@@ -22,6 +22,7 @@ export function SecurityActivity({profile,session,onExpired}:{profile:string;ses
   {!data&&!snapshot.error&&<p className="muted">Waiting for session status…</p>}
   {data&&usage&&<>
    <div className="security-status"><span className={data.readOnlyVerified?"good":"bad"}>{data.readOnlyVerified?"✓ Read-only transaction verified":"Read-only unverified"}</span><span className={data.tlsVerified?"good":"bad"}>{data.tlsVerified?"✓ TLS identity verified":"TLS identity unverified"}</span><span>IAM least privilege: not verified</span></div>
+   {data.authMode==="application-readonly"&&<p className="notice">Application credential · read-only transactions enforced by the client; database write privileges are not excluded.</p>}
    <div className="security-metrics">
     <article><small>Query budget used</small><strong>{usage.queries} / {usage.maxQueries}</strong><progress value={usage.queries} max={usage.maxQueries}/></article>
     <article><small>Reads avoided</small><strong>{(usage.cacheHits??0)+(usage.coalesced??0)}</strong><small>{usage.cacheHits??0} cache hits · {usage.coalesced??0} shared requests</small></article>

@@ -188,10 +188,33 @@ test("blocked tenant can be selected for explicit metadata checks but never conn
  await page.goto("/#tab=databases");
  await page.getByRole("button",{name:"Candidate Not approved"}).click();
  await expect(page.getByRole("button",{name:"Connect",exact:true})).toBeDisabled();
- await expect(page.getByLabel("Connection requirements")).toContainText("Dedicated database reader required");
- await expect(page.getByLabel("Connection requirements")).toContainText("Application credentials are not supported");
+ await expect(page.getByLabel("Connection requirements")).toContainText("Dedicated database reader");
+ await expect(page.getByLabel("Connection requirements")).toContainText("No automatic credential fallback or provisioning");
  expect(inspections).toBe(0);
  await page.getByRole("button",{name:"Run access checks"}).click();
  await expect(page.getByText("Platform transport not qualified; no tunnel attempted")).toBeVisible();
  expect(inspections).toBe(1);expect(connects).toBe(0);
+});
+
+test("application-mode tenant requires explicit acknowledgment before connecting",async({page})=>{
+ let connects=0;
+ await page.route("**/api/db/**",async route=>{
+  const u=new URL(route.request().url());
+  if(u.pathname.endsWith("/profiles"))return route.fulfill({json:[]});
+  if(u.pathname.endsWith("/catalog"))return route.fulfill({json:{enabled:true,tenants:[{id:"fixture",label:"Fixture",available:true,mode:"platform",authMode:"application-readonly"}]}});
+  if(u.pathname.endsWith("/connect")){connects++;expect(u.searchParams.get("applicationAcknowledged")).toBe("1");return route.fulfill({json:{id:"fixture",label:"Fixture",token:"fixture-token",database:"postgres",authMode:"application-readonly"}});}
+  if(u.pathname.endsWith("/overview"))return route.fulfill({json:{database:"postgres",readOnly:true}});
+  if(u.pathname.endsWith("/records"))return route.fulfill({json:{rows:[{id:1,name:"Fixture role"}],hasMore:false}});
+  if(u.pathname.endsWith("/activity"))return route.fulfill({json:{active:true,startedAt:Date.now(),idleDeadline:Date.now()+120000,deadline:Date.now()+900000,tlsVerified:true,readOnlyVerified:true,authMode:"application-readonly",usage:{queries:1,maxQueries:60,pending:0,started:1,completed:1,failed:0,cancelled:0,blocked:0,rows:1,bytes:100,durationMs:10,events:[]}}});
+  return route.fulfill({json:{closed:true}});
+ });
+ await page.goto("/#tab=databases");
+ await page.getByRole("button",{name:"Fixture Available"}).click();
+ const connect=page.getByRole("button",{name:"Connect",exact:true});
+ await expect(connect).toBeDisabled();expect(connects).toBe(0);
+ await page.getByRole("checkbox",{name:/I am authorized to use this tenant/}).check();
+ await connect.click();
+ await expect(page.getByRole("button",{name:"Fixture role",exact:true})).toBeVisible();
+ await expect(page.getByText("Application credential · read-only transactions enforced by the client; database write privileges are not excluded.")).toBeVisible();
+ expect(connects).toBe(1);
 });

@@ -272,3 +272,7 @@ Unavailable tenants can be selected for an explicit metadata-only check, not con
 A provider can report a matching Platform NAT route and RDS ingress. This is metadata evidence only, not verified reachability or permission to connect. The connection gate is unchanged.
 
 Managed connection requirements show the selected transport and reader-only authentication policy. Platform metadata success does not enable Connect. The security panel reports verified transaction mode separately from unverified IAM privileges; no application-credential fallback is supported.
+
+### Restricted application reads (explicit opt-in)
+
+A compatible private provider may advertise `application-readonly` for an explicitly authorized tenant. The UI and server require acknowledgment before opening a session; the provider must confirm the same mode. No fallback from a reader is attempted. Every managed query remains a fixed, bounded SELECT in an explicit read-only transaction, with TLS verification, query budget and session-local cache. The application credential can retain database write privileges, so this is not equivalent to a least-privilege reader. No authorization is granted by InfraLens and no tenant or infrastructure is modified by this change.

@@ -6,9 +6,10 @@ import {SecurityActivity} from "./security-activity";
 import {AssociationExport} from "./association-export";
 type Profile={id:string;label:string;port:number;database:string;sslmode:string};
 type Kind="job-titles"|"units";
-type Tenant={id:string;label:string;available:boolean;reason?:string;mode?:"platform"|"dedicated"};
+type AuthMode="reader"|"application-readonly";
+type Tenant={id:string;label:string;available:boolean;reason?:string;mode?:"platform"|"dedicated";authMode?:AuthMode};
 type Catalog={enabled:boolean;tenants:Tenant[]};
-type Managed={id:string;label:string;token:string;database:string};
+type Managed={id:string;label:string;token:string;database:string;authMode?:AuthMode};
 type RecordRow={id:number;name:string;customer_id?:string;parent_id?:number;parent_name?:string;category_id?:number;is_core_business?:boolean;created_at?:string;updated_at?:string;confirmed_at?:string;related_count?:number};
 type Overview={database:string;readOnly:boolean;jobTitles?:number;units?:number;lastJobTitleUpdate?:string;lastUnitUpdate?:string};
 type Page={rows:RecordRow[];total?:number;hasMore?:boolean};
@@ -37,6 +38,7 @@ export function Databases(){
  const lease=useRef<Managed|undefined>(undefined);
  const connection=useRef<AbortController|undefined>(undefined);
  const [connecting,setConnecting]=useState(false);
+ const [applicationAcknowledged,setApplicationAcknowledged]=useState(false);
  const [connectError,setConnectError]=useState("");
  const [choice,setChoice]=useState("");
  const [active,setActive]=useState("");
@@ -49,6 +51,7 @@ export function Databases(){
  const proposed=choice||profiles.data?.[0]?.id||"";
  const isManaged=proposed.startsWith("managed:");
  const selectedTenant=catalog.data?.tenants.find(t=>"managed:"+t.id===proposed);
+ const applicationMode=selectedTenant?.authMode==="application-readonly";
  const activeProfile=managed?.id??active;
  const session=managed?.token;
  const tenants=catalog.data?.tenants.filter(t=>t.label.toLowerCase().includes(tenantSearch.toLowerCase())||t.id.toLowerCase().includes(tenantSearch.toLowerCase()))??[];
@@ -58,16 +61,17 @@ export function Databases(){
  const ready=!!activeProfile&&overview.data?.readOnly===true&&!overview.error;
  const rows=useResource(s=>ready?api<Page>("db/records",{profile:activeProfile,session,dataset:kind,search:managed?"":query,page:String(page)},s):Promise.resolve(undefined),JSON.stringify([activeProfile,session,ready,kind,managed?"":query,page]));
  function clearRecords(){setActive("");setManaged(undefined);setSelected(undefined);setSearch("");setQuery("");setPage(0);setKind("job-titles");}
- function choose(id:string){setChoice(id);clearRecords();setConnectError("");void release();}
+ function choose(id:string){setApplicationAcknowledged(false);setChoice(id);clearRecords();setConnectError("");void release();}
  async function connect(){
-  if(connecting)return;
+  if(connecting||(applicationMode&&!applicationAcknowledged))return;
   clearRecords();setConnectError("");setConnecting(true);
   const c=new AbortController();connection.current=c;
   try{
    await release();
    if(c.signal.aborted)return;
    if(isManaged){
-    const value=await tenantAction<Managed>("connect",{id:selectedTenant!.id},c.signal);
+    const value=await tenantAction<Managed>("connect",{id:selectedTenant!.id,...(applicationMode?{applicationAcknowledged:"1"}:{})},c.signal);
+    setApplicationAcknowledged(false);
     if(c.signal.aborted){await tenantAction("disconnect",{session:value.token}).catch(()=>{});return;}
     lease.current=value;setManaged(value);
    }else setActive(proposed);
@@ -78,16 +82,16 @@ export function Databases(){
  function changeKind(k:Kind){setKind(k);setSearch("");setQuery("");setPage(0);setSelected(undefined);}
  return <section><p className="description">Explore local PostgreSQL or authorized remote tenants. Select a connection, then browse read-only records.</p>
  <div className="panel">
-  <div className="toolbar wrap"><label>Tenant <select aria-label="Tenant" disabled={connecting} value={proposed} onChange={e=>choose(e.target.value)}>{!proposed&&<option value="">Select a tenant</option>}{!!profiles.data?.length&&<optgroup label="Configured connections">{profiles.data.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</optgroup>}{!!catalog.data?.tenants.length&&<optgroup label="Managed tenants">{catalog.data.tenants.map(t=><option key={t.id} value={"managed:"+t.id}>{t.label}{t.available?"":" — unavailable"}</option>)}</optgroup>}</select></label><div className="actions"><button className="primary" disabled={!proposed||connecting||(isManaged&&!selectedTenant?.available)} onClick={()=>void connect()}>{connecting?"Connecting…":"Connect"}</button>{activeProfile&&<button onClick={()=>{clearRecords();void release();}}>Disconnect</button>}{connecting&&<button onClick={()=>{connection.current?.abort();setConnecting(false);void release();}}>Cancel</button>}</div></div>
+  <div className="toolbar wrap"><label>Tenant <select aria-label="Tenant" disabled={connecting} value={proposed} onChange={e=>choose(e.target.value)}>{!proposed&&<option value="">Select a tenant</option>}{!!profiles.data?.length&&<optgroup label="Configured connections">{profiles.data.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</optgroup>}{!!catalog.data?.tenants.length&&<optgroup label="Managed tenants">{catalog.data.tenants.map(t=><option key={t.id} value={"managed:"+t.id}>{t.label}{t.available?"":" — unavailable"}</option>)}</optgroup>}</select></label><div className="actions"><button className="primary" disabled={!proposed||connecting||(isManaged&&!selectedTenant?.available)||(applicationMode&&!applicationAcknowledged)} onClick={()=>void connect()}>{connecting?"Connecting…":"Connect"}</button>{activeProfile&&<button onClick={()=>{clearRecords();void release();}}>Disconnect</button>}{connecting&&<button onClick={()=>{connection.current?.abort();setConnecting(false);void release();}}>Cancel</button>}</div></div>
   {catalog.loading&&<p className="muted">Discovering tenants…</p>}
   {catalog.error&&<p className="error" role="alert">{catalog.error} <button onClick={catalog.refresh}>Retry</button></p>}
   {catalog.data?.enabled&&<div className="tenant-catalog"><div className="toolbar wrap"><input aria-label="Search tenants" placeholder="Search tenants…" value={tenantSearch} onChange={e=>setTenantSearch(e.target.value)}/><small>{tenants.length} tenants</small><button onClick={catalog.refresh}>Refresh catalog</button></div><div className="tenant-list">{tenants.map(t=><button type="button" className={proposed==="managed:"+t.id?"selected":""} key={t.id} disabled={connecting} onClick={()=>choose("managed:"+t.id)}><span>{t.label}</span><small>{t.available?"Available":t.reason??"Unavailable"}</small></button>)}{!tenants.length&&<p className="muted">No matching tenants.</p>}</div></div>}
-  {selectedTenant&&<div className="notice" aria-label="Connection requirements"><strong>Dedicated database reader required</strong><p>{selectedTenant.mode==="platform"?"Platform · existing SSM jump host and NAT route":selectedTenant.mode==="dedicated"?"Dedicated · existing SSM jump host":"Managed transport"} · {selectedTenant.available?"Provider permits connection attempts; database privileges and TLS are checked before browsing.":"Not available for connection. A network check cannot grant database access."}</p><small>Application credentials are not supported. No automatic fallback or provisioning.</small></div>}
+  {selectedTenant&&<div className="notice" aria-label="Connection requirements"><strong>{applicationMode?"Application credentials · restricted reads":"Dedicated database reader"}</strong><p>{selectedTenant.mode==="platform"?"Platform · existing SSM jump host and NAT route":selectedTenant.mode==="dedicated"?"Dedicated · existing SSM jump host":"Managed transport"} · {selectedTenant.available?"Explicit connection attempt permitted by local policy. TLS and read-only transaction are verified before browsing.":"No approved connection policy. Network checks do not grant database access."}</p>{applicationMode?<><p>Database identity may have write privileges. InfraLens executes only fixed SELECT queries in read-only transactions; this is not database-level least privilege.</p>{selectedTenant.available&&!managed&&<label><input type="checkbox" checked={applicationAcknowledged} disabled={connecting} onChange={e=>setApplicationAcknowledged(e.target.checked)}/> I am authorized to use this tenant's application credential for read-only analysis.</label>}</>:<small>Reader privileges are checked before browsing. No automatic credential fallback or provisioning.</small>}</div>}
   {selectedTenant&&!selectedTenant.available&&<TenantAccessCheck key={selectedTenant.id} tenant={selectedTenant}/>}
   {connectError&&<p className="error" role="alert">{connectError}</p>}
   {profiles.error&&<p role="alert" className="error">{profiles.error}</p>}
   {profiles.data?.length===0&&!catalog.data?.enabled&&!catalog.loading&&<div className="notice"><strong>No tenant provider installed</strong><p>Install your organization’s local tenant provider once, then reopen Explorer. Local PostgreSQL profiles remain supported.</p><small>Credentials remain on the server. No database is queried until you click Connect.</small></div>}
-  {managed&&<p className="muted">Managed connection · {managed.label} · {managed.database} · {ready?"Connected · Read only":overview.loading?"Checking connection…":"Connection unavailable"}</p>}
+  {managed&&<p className="muted">Managed connection · {managed.label} · {managed.database} · {ready?(managed.authMode==="application-readonly"?"Connected · Restricted reads":"Connected · Read only"):overview.loading?"Checking connection…":"Connection unavailable"}</p>}
   {profile&&<p className="muted">{profile.label} · 127.0.0.1:{profile.port} / {profile.database} · {ready?"Connected · Read only":overview.loading?"Connecting…":"Not connected"}</p>}
   {overview.error&&<p role="alert" className="error">{overview.error}</p>}
  </div>

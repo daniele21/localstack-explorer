@@ -7,17 +7,19 @@ import { join,isAbsolute } from "node:path";
 import { createDatabaseBrowser,verifiedManagedProfile } from "./database";
 const exec=promisify(execFile);
 const validId=(x:unknown):x is string=>typeof x==="string"&&/^[a-zA-Z0-9_-]{1,60}$/.test(x);
-export type CatalogTenant={id:string;label:string;available:boolean;reason?:string;mode?:"platform"|"dedicated"};
+export type AuthMode="reader"|"application-readonly";
+export type CatalogTenant={id:string;label:string;available:boolean;reason?:string;mode?:"platform"|"dedicated";authMode?:AuthMode};
 export function parseCatalog(value:unknown):CatalogTenant[]{
  if(!Array.isArray(value)||value.length>1000)throw Error("Invalid tenant provider catalog");
  const seen=new Set<string>();
  return value.map(v=>{
   if(!v||typeof v!=="object"||!validId(v.id)||seen.has(v.id)||typeof v.label!=="string"||!v.label.trim()||v.label.length>120||typeof v.available!=="boolean")throw Error("Invalid tenant provider entry");
-  seen.add(v.id);return {id:v.id,label:v.label,available:v.available,...(v.mode==="platform"||v.mode==="dedicated"?{mode:v.mode}:{}),...(typeof v.reason==="string"?{reason:v.reason.slice(0,200)}:{})};
+  if(v.authMode!==undefined&&v.authMode!=="reader"&&v.authMode!=="application-readonly")throw Error("Invalid authentication mode");
+  seen.add(v.id);return {id:v.id,label:v.label,available:v.available,...(v.mode==="platform"||v.mode==="dedicated"?{mode:v.mode}:{}),...(v.authMode?{authMode:v.authMode as AuthMode}:{}),...(typeof v.reason==="string"?{reason:v.reason.slice(0,200)}:{})};
  }).sort((a,b)=>a.label.localeCompare(b.label));
 }
 const checkIds=["profile","identity","rds","reader","ca","transport","iam","postgres","approval"] as const;
-const checkMessages:Record<string,string[]>={profile:["Local profile found","Local profile missing"],identity:["Account matches catalog","Account mismatch","Skipped: profile unavailable"],rds:["Existing RDS instance available","RDS unavailable or endpoint unsupported","Skipped: account identity not verified"],reader:["Reader secret metadata found; contents and role not verified","Expected reader secret not found or scheduled for deletion","Skipped: account identity not verified"],ca:["Local CA bundle presence only; TLS handshake not attempted"],transport:["Platform transport not qualified; no tunnel attempted","Approved transport requires separate review; no tunnel attempted","Platform NAT route and RDS ingress metadata matched; connectivity not tested","Platform NAT route or RDS ingress metadata did not match"],iam:["Effective IAM privileges not verified"],postgres:["Role privileges and TLS handshake not verified; no database connection attempted"],approval:["Local configuration exists; not a rollout approval","No local reader policy configured"]};
+const checkMessages:Record<string,string[]>={profile:["Local profile found","Local profile missing"],identity:["Account matches catalog","Account mismatch","Skipped: profile unavailable"],rds:["Existing RDS instance available","RDS unavailable or endpoint unsupported","Skipped: account identity not verified"],reader:["Reader secret metadata found; contents and role not verified","Expected reader secret not found or scheduled for deletion","Application credential metadata found; database write privileges not excluded","Expected application credential unavailable","Skipped: account identity not verified"],ca:["Local CA bundle presence only; TLS handshake not attempted"],transport:["Platform transport not qualified; no tunnel attempted","Approved transport requires separate review; no tunnel attempted","Platform NAT route and RDS ingress metadata matched; connectivity not tested","Platform NAT route or RDS ingress metadata did not match"],iam:["Effective IAM privileges not verified"],postgres:["Role privileges and TLS handshake not verified; no database connection attempted"],approval:["Local configuration exists; not a rollout approval","No local reader policy configured"]};
 export function parseAccessReport(value:unknown,id:string){
  const v=value as Record<string,any>|null;
  if(!v||v.id!==id||!["platform","dedicated"].includes(v.mode)||v.connectAllowed!==false||!Number.isSafeInteger(v.checkedAt)||!Array.isArray(v.checks)||v.checks.length!==checkIds.length)throw Error("Invalid qualification report");
@@ -48,7 +50,7 @@ async function stopChild(c:ChildProcess){
   timer=setTimeout(()=>{if(isAlive(c))c.kill("SIGTERM");timer=setTimeout(()=>{if(isAlive(c))c.kill("SIGKILL");done();},3000);},5000);
  });
 }
-type Session={id:string;token:string;child:ChildProcess;browser:ReturnType<typeof createDatabaseBrowser>;timer?:ReturnType<typeof setTimeout>;deadline:number;startedAt:number;idleDeadline:number};
+type Session={id:string;authMode:AuthMode;token:string;child:ChildProcess;browser:ReturnType<typeof createDatabaseBrowser>;timer?:ReturnType<typeof setTimeout>;deadline:number;startedAt:number;idleDeadline:number};
 export function createTenantProvider(path=providerPath(),binary=process.env.EXPLORER_PSQL??"psql"){
  let current:Session|undefined;
  let pending:ChildProcess|undefined;
@@ -102,7 +104,7 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
   closing=(async()=>{await s.browser.shutdown();await stopChild(s.child);})();
   try{await closing;}finally{closing=undefined;}
  }
- async function connect(id:string,signal?:AbortSignal){
+ async function connect(id:string,signal?:AbortSignal,applicationAcknowledged=false){
   if(!path||!validId(id))throw Error("Unknown tenant provider or tenant");
   if(busy||inspection)throw Error("Another tenant connection or check is running. Try again.");
   busy=true;
@@ -110,9 +112,11 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
   try{
    const entry=(await list()).find(x=>x.id===id&&x.available);
    if(!entry)throw Error("Tenant is not available in the discovered catalog");
+   const authMode=entry.authMode??"reader";
+   if(authMode==="application-readonly"&&!applicationAcknowledged)throw Error("Explicit application credential acknowledgment required");
    if(signal?.aborted)throw Error("Connection cancelled");
    await close();
-   child=spawn(path,["connect",id],{stdio:["pipe","pipe","pipe"],windowsHide:true});
+   child=spawn(path,["connect",id,...(authMode==="application-readonly"?["--application-readonly"]:[])],{stdio:["pipe","pipe","pipe"],windowsHide:true});
    const c=child;pending=c;
    c.stdin?.on("error",()=>{});c.stderr?.resume(); // Never log provider output or secrets.
    const connection=await new Promise<{url:string;tlsHost:string}>((resolve,reject)=>{
@@ -128,7 +132,7 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
      try{
       const v=JSON.parse(output.slice(0,i));
       if(v&&typeof v.error==="string"){fail("Tenant connection unavailable: "+v.error.slice(0,160).replace(/[\r\n]/g," "));return;}
-      if(v?.id!==id||typeof v.url!=="string"||typeof v.tlsHost!=="string")throw Error();
+      if(v?.id!==id||typeof v.url!=="string"||typeof v.tlsHost!=="string"||(v.authMode??"reader")!==authMode)throw Error();
       cleanup();resolve({url:v.url,tlsHost:v.tlsHost});
      }catch{fail("Invalid provider connection response");}
     };
@@ -138,12 +142,13 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
    c.stdout?.resume();
    if(signal?.aborted||!isAlive(c))throw Error("Tenant connection closed");
    const profile=verifiedManagedProfile({id,label:entry.label,url:connection.url},connection.tlsHost);
+   if(authMode==="application-readonly"&&(profile.user!==id.replaceAll("-","")+"_talentware"||profile.database!=="postgres"))throw Error("Unexpected application database identity");
    const browser=createDatabaseBrowser([profile],binary,true);
    const overview=await browser.overview(id);
    if(overview?.readOnly!==true||signal?.aborted||!isAlive(c))throw Error("Read-only tenant connection could not be verified");
-   const s:Session={id,token:randomUUID(),child:c,browser,deadline:Date.now()+15*60_000,startedAt:Date.now(),idleDeadline:0};current=s;pending=undefined;touch(s);
+   const s:Session={id,authMode,token:randomUUID(),child:c,browser,deadline:Date.now()+15*60_000,startedAt:Date.now(),idleDeadline:0};current=s;pending=undefined;touch(s);
    c.once("close",()=>{if(current===s){current=undefined;clearTimeout(s.timer);void s.browser.shutdown();}});
-   return {id,label:entry.label,token:s.token,database:overview.database};
+   return {id,label:entry.label,token:s.token,database:overview.database,authMode};
   }catch(e){if(child)await stopChild(child);throw e;}finally{pending=undefined;busy=false;}
  }
  function browser(id:string,token:string){
@@ -155,7 +160,7 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
   const s=current;
   if(!s||s.id!==id||s.token!==token||!isAlive(s.child)||Date.now()>=s.idleDeadline)return {active:false as const};
   // Pure in-memory snapshot: no touch(), no provider command and no query.
-  return {active:true as const,startedAt:s.startedAt,idleDeadline:s.idleDeadline,deadline:s.deadline,tlsVerified:true,readOnlyVerified:true,usage:s.browser.usage()};
+  return {active:true as const,startedAt:s.startedAt,idleDeadline:s.idleDeadline,deadline:s.deadline,tlsVerified:true,readOnlyVerified:true,authMode:s.authMode,usage:s.browser.usage()};
  }
  return {activity,inspect,catalog:async(force=false)=>({enabled:!!path,tenants:await list(force)}),connect,close,browser,
   shutdown:async()=>{if(pending)await stopChild(pending);await close();}};

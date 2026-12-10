@@ -38,7 +38,7 @@ export function createApp(config: Config, clients = createClients(config), provi
   api.get("/db/profiles",(_req,res)=>{res.json(db.profiles());});
   api.get("/db/catalog",async(req,res)=>{res.json(await provider.catalog(param(req,"refresh",false)==="1"));});
   api.post("/db/inspect",async(req,res)=>{res.json(await provider.inspect(param(req,"id")!));});
-  api.post("/db/connect",async(req,res)=>{const controller=new AbortController();res.once("close",()=>{if(!res.writableEnded)controller.abort();});res.json(await provider.connect(param(req,"id")!,controller.signal));});
+  api.post("/db/connect",async(req,res)=>{const controller=new AbortController();res.once("close",()=>{if(!res.writableEnded)controller.abort();});res.json(await provider.connect(param(req,"id")!,controller.signal,param(req,"applicationAcknowledged",false)==="1"));});
   api.post("/db/disconnect",async(req,res)=>{await provider.close(param(req,"session")!);res.json({closed:true});});
   api.get("/db/associations",async(req,res)=>{
     const id=param(req,"profile")!,token=param(req,"session")!;
