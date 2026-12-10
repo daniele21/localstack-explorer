@@ -51,15 +51,42 @@ export function detailSQL(kind:Dataset,rawId:string){
  if(kind==="job-titles")return `SELECT json_build_object('record',(SELECT row_to_json(x) FROM (SELECT ${titleFields} FROM ${titles} j WHERE j.id=${id} AND j.deleted_at IS NULL)x),'related',coalesce((SELECT json_agg(x ORDER BY x.name,x.id) FROM (SELECT u.id,u.name FROM ${links} l JOIN ${units} u ON u.id=l.unit_id WHERE l.job_title_id=${id} ORDER BY u.name,u.id LIMIT 200)x),'[]'::json),'relatedTotal',(SELECT count(*) FROM ${links} l WHERE l.job_title_id=${id}))`;
  return `SELECT json_build_object('record',(SELECT row_to_json(x) FROM (SELECT ${unitFields},parent.name AS parent_name FROM ${units} u LEFT JOIN ${units} parent ON parent.id=u.parent_id WHERE u.id=${id})x),'related',coalesce((SELECT json_agg(x ORDER BY x.name,x.id) FROM (SELECT j.id,j.name FROM ${links} l JOIN ${titles} j ON j.id=l.job_title_id AND j.deleted_at IS NULL WHERE l.unit_id=${id} ORDER BY j.name,j.id LIMIT 200)x),'[]'::json),'relatedTotal',(SELECT count(*) FROM ${links} l JOIN ${titles} j ON j.id=l.job_title_id AND j.deleted_at IS NULL WHERE l.unit_id=${id}),'children',coalesce((SELECT json_agg(x ORDER BY x.name,x.id) FROM (SELECT id,name FROM ${units} WHERE parent_id=${id} ORDER BY name,id LIMIT 200)x),'[]'::json))`;
 }
-export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env.EXPLORER_PSQL??"psql"){
+export const managedOverviewSQL="SELECT json_build_object('database',current_database(),'readOnly',current_setting('transaction_read_only')='on')";
+export const MANAGED_MAX_PAGE=19;
+export function managedRecordsSQL(kind:Dataset,query:string,page:string){
+ if(query)throw Error("Remote search is limited to the visible page.");
+ const offset=boundedInt(page,MANAGED_MAX_PAGE)*PAGE;
+ const fields=kind==="job-titles"?titleFields:unitFields;
+ const table=kind==="job-titles"?titles+" j WHERE j.deleted_at IS NULL":units+" u";
+ return `SELECT json_build_object('rows',coalesce(json_agg(x ORDER BY x.id),'[]'::json)) FROM (SELECT ${fields} FROM ${table} ORDER BY id LIMIT 51 OFFSET ${offset}) x`;
+}
+export function managedDetailSQL(kind:Dataset,rawId:string){
+ const id=boundedInt(rawId,2147483647);
+ // No exact counts or unbounded aggregates. Existing detail shape is preserved.
+ return detailSQL(kind,rawId)
+  .replace(/LIMIT 200/g,"LIMIT 51")
+  .replace(kind==="job-titles"?`(SELECT count(*) FROM ${links} l WHERE l.job_title_id=${id})`:`(SELECT count(*) FROM ${links} l JOIN ${titles} j ON j.id=l.job_title_id AND j.deleted_at IS NULL WHERE l.unit_id=${id})`,"null");
+}
+export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env.EXPLORER_PSQL??"psql",strict=false){
+ let tail:Promise<unknown>=Promise.resolve(),pending=0,used=0;
+ const controller=new AbortController();
+ function guarded(id:string,sql:string){
+  if(!strict)return run(id,sql);
+  if(controller.signal.aborted)throw Error("Session closed.");
+  if(used>=60)throw Error("Session query budget reached. Disconnect and reconnect only if needed.");
+  if(pending>=2)throw Error("Another database request is active. Try again after it completes.");
+  used++;pending++;
+  const job=tail.then(()=>{controller.signal.throwIfAborted();return run(id,sql);});
+  tail=job.catch(()=>{});return job.finally(()=>{pending--;});
+ }
  async function run(id:string,sql:string){
   const p=profiles.find(x=>x.id===id);
   if(!p)throw Error("Unknown database profile. Configure an explicit local connection first.");
   // Credentials are passed only to the child environment, never the command line or browser.
   // Ignore ambient PostgreSQL service, host and startup configuration.
-  const env:NodeJS.ProcessEnv={PATH:process.env.PATH??"/usr/bin:/bin",PGHOST:"127.0.0.1",PGHOSTADDR:"127.0.0.1",PGPORT:String(p.port),PGDATABASE:p.database,PGUSER:p.user,PGPASSWORD:p.password,PGSSLMODE:p.sslmode,PGPASSFILE:"/dev/null",PGSERVICEFILE:"/dev/null",PGCONNECT_TIMEOUT:"4",PGCLIENTENCODING:"UTF8",PGAPPNAME:"localstack-explorer-readonly",PGOPTIONS:"-c default_transaction_read_only=on -c statement_timeout=6000 -c lock_timeout=1500 -c search_path=pg_catalog,public"};
+  const env:NodeJS.ProcessEnv={PATH:process.env.PATH??"/usr/bin:/bin",PGHOST:"127.0.0.1",PGHOSTADDR:"127.0.0.1",PGPORT:String(p.port),PGDATABASE:p.database,PGUSER:p.user,PGPASSWORD:p.password,PGSSLMODE:p.sslmode,PGPASSFILE:"/dev/null",PGSERVICEFILE:"/dev/null",PGCONNECT_TIMEOUT:strict?"8":"4",PGCLIENTENCODING:"UTF8",PGAPPNAME:"localstack-explorer-readonly",PGOPTIONS:strict?"-c default_transaction_read_only=on -c statement_timeout=3000 -c lock_timeout=500 -c idle_in_transaction_session_timeout=5000 -c search_path=pg_catalog,public":"-c default_transaction_read_only=on -c statement_timeout=6000 -c lock_timeout=1500 -c search_path=pg_catalog,public"};
   try{
-   const {stdout}=await exec(binary,["-X","-q","-A","-t","-w","-v","ON_ERROR_STOP=1","-c","BEGIN READ ONLY; "+sql+"; COMMIT;"],{env,timeout:14000,maxBuffer:2*1024*1024});
+   const {stdout}=await exec(binary,["-X","-q","-A","-t","-w","-v","ON_ERROR_STOP=1","-c","BEGIN READ ONLY; "+sql+"; COMMIT;"],{env,signal:controller.signal,timeout:strict?13000:14000,maxBuffer:strict?512*1024:2*1024*1024});
    return JSON.parse(stdout.trim());
   }catch(e){
    const err=e as {code?:unknown;stderr?:string;killed?:boolean};
@@ -75,8 +102,10 @@ export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env
  }
  return {
   profiles:()=>profiles.map(({id,label,port,database,sslmode})=>({id,label,port,database,sslmode})),
-  overview:(id:string)=>run(id,overviewSQL),
-  records:(id:string,kind:Dataset,query:string,page:string)=>run(id,recordsSQL(kind,query,page)),
-  detail:(id:string,kind:Dataset,record:string)=>run(id,detailSQL(kind,record))
+  overview:(id:string)=>guarded(id,strict?managedOverviewSQL:overviewSQL),
+  records:async(id:string,kind:Dataset,query:string,page:string)=>{const result=await guarded(id,strict?managedRecordsSQL(kind,query,page):recordsSQL(kind,query,page));return strict?{rows:result.rows.slice(0,PAGE),hasMore:result.rows.length>PAGE&&Number(page)<MANAGED_MAX_PAGE}:result;},
+  detail:async(id:string,kind:Dataset,record:string)=>{const result=await guarded(id,strict?managedDetailSQL(kind,record):detailSQL(kind,record));return strict?{...result,relatedMore:result.related.length>PAGE,related:result.related.slice(0,PAGE),childrenMore:(result.children?.length??0)>PAGE,children:result.children?.slice(0,PAGE)}:result;},
+  shutdown:async()=>{controller.abort();await tail;},
+  usage:()=>({queries:used,maxQueries:60,pending})
  };
 }

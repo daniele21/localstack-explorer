@@ -34,7 +34,7 @@ async function stopChild(c:ChildProcess){
   timer=setTimeout(()=>{if(isAlive(c))c.kill("SIGTERM");timer=setTimeout(()=>{if(isAlive(c))c.kill("SIGKILL");done();},3000);},5000);
  });
 }
-type Session={id:string;token:string;child:ChildProcess;browser:ReturnType<typeof createDatabaseBrowser>;timer?:ReturnType<typeof setTimeout>};
+type Session={id:string;token:string;child:ChildProcess;browser:ReturnType<typeof createDatabaseBrowser>;timer?:ReturnType<typeof setTimeout>;deadline:number};
 export function createTenantProvider(path=providerPath(),binary=process.env.EXPLORER_PSQL??"psql"){
  let current:Session|undefined;
  let pending:ChildProcess|undefined;
@@ -42,10 +42,11 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
  let catalog:CatalogTenant[]=[];
  let catalogAt=0;
  let catalogPromise:Promise<CatalogTenant[]>|undefined;
- const ttl=5*60_000;
+ const ttl=2*60_000;
+ let closing:Promise<void>|undefined;
  function touch(s:Session){
   clearTimeout(s.timer);
-  s.timer=setTimeout(()=>{if(current===s)void close(s.token);},ttl);s.timer.unref();
+  s.timer=setTimeout(()=>{if(current===s)void close(s.token);},Math.min(ttl,Math.max(0,s.deadline-Date.now())));s.timer.unref();
  }
  async function list(force=false){
   if(!path)return [];
@@ -60,8 +61,11 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
   try{return await catalogPromise;}finally{catalogPromise=undefined;}
  }
  async function close(token?:string){
+  if(closing)await closing;
   if(!current||token&&token!==current.token)return;
-  const s=current;current=undefined;clearTimeout(s.timer);await stopChild(s.child);
+  const s=current;current=undefined;clearTimeout(s.timer);
+  closing=(async()=>{await s.browser.shutdown();await stopChild(s.child);})();
+  try{await closing;}finally{closing=undefined;}
  }
  async function connect(id:string,signal?:AbortSignal){
   if(!path||!validId(id))throw Error("Unknown tenant provider or tenant");
@@ -100,17 +104,17 @@ export function createTenantProvider(path=providerPath(),binary=process.env.EXPL
    if(signal?.aborted||!isAlive(c))throw Error("Tenant connection closed");
    const profile=parseProfile({id,label:entry.label,url});
    if(profile.sslmode!=="require")throw Error("Managed connections require TLS");
-   const browser=createDatabaseBrowser([profile],binary);
+   const browser=createDatabaseBrowser([profile],binary,true);
    const overview=await browser.overview(id);
    if(overview?.readOnly!==true||signal?.aborted||!isAlive(c))throw Error("Read-only tenant connection could not be verified");
-   const s:Session={id,token:randomUUID(),child:c,browser};current=s;pending=undefined;touch(s);
-   c.once("close",()=>{if(current===s){current=undefined;clearTimeout(s.timer);}});
+   const s:Session={id,token:randomUUID(),child:c,browser,deadline:Date.now()+15*60_000};current=s;pending=undefined;touch(s);
+   c.once("close",()=>{if(current===s){current=undefined;clearTimeout(s.timer);void s.browser.shutdown();}});
    return {id,label:entry.label,token:s.token,database:overview.database};
   }catch(e){if(child)await stopChild(child);throw e;}finally{pending=undefined;busy=false;}
  }
  function browser(id:string,token:string){
   const s=current;
-  if(!s||s.id!==id||s.token!==token||!isAlive(s.child))throw Error("Tenant session is closed or expired. Connect again.");
+  if(!s||s.id!==id||s.token!==token||!isAlive(s.child)||Date.now()>=s.deadline)throw Error("Tenant session is closed or expired. Connect again.");
   touch(s);return s.browser;
  }
  return {catalog:async(force=false)=>({enabled:!!path,tenants:await list(force)}),connect,close,browser,
