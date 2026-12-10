@@ -23,5 +23,20 @@ function cell(x:string){
  return '"'+safe.replace(/"/g,'""')+'"';
 }
 export function associationsCSV(label:string,rows:Association[]){
- return "\uFEFFNomeAzienda,Unita,JobTitle\r\n"+rows.map(r=>[label,r.unit,r.job].map(cell).join(",")).join("\r\n")+(rows.length?"\r\n":"");
+ return "\uFEFFAzienda,Unita,JobTitle\r\n"+rows.map(r=>[label,r.unit,r.job].map(cell).join(",")).join("\r\n")+(rows.length?"\r\n":"");
+}
+
+export const EXPORT_PAGE=500;
+export const EXPORT_MAX_ROWS=20000;
+export const EXPORT_MAX_BYTES=8*1024*1024;
+export function compareAssociation(a:Pick<Association,"unitId"|"jobId">,b:Pick<Association,"unitId"|"jobId">){return a.unitId-b.unitId||a.jobId-b.jobId;}
+export function checkedExportPage(value:unknown,after?:Pick<Association,"unitId"|"jobId">):Association[]{
+ const rows=(value as {rows?:unknown}|null)?.rows;
+ if(!Array.isArray(rows)||rows.length>EXPORT_PAGE+1)throw Error("Invalid association export page");
+ let previous=after;
+ for(const r of rows){
+  if(!r||!validId(r.unitId)||!validId(r.jobId)||r.unitId>2147483647||r.jobId>2147483647||typeof r.unit!=="string"||typeof r.job!=="string"||(previous&&compareAssociation(previous,r)>=0))throw Error("Invalid or unordered association export page");
+  previous=r;
+ }
+ return rows as Association[];
 }

@@ -218,3 +218,27 @@ test("application-mode tenant requires explicit acknowledgment before connecting
  await expect(page.getByText("Application credential · read-only transactions enforced by the client; database write privileges are not excluded.")).toBeVisible();
  expect(connects).toBe(1);
 });
+
+test("full association export works before any association pages are loaded",async({page})=>{
+ let exports=0;
+ await page.route("**/api/db/**",async route=>{
+  const u=new URL(route.request().url());
+  if(u.pathname.endsWith("/profiles"))return route.fulfill({json:[]});
+  if(u.pathname.endsWith("/catalog"))return route.fulfill({json:{enabled:true,tenants:[{id:"fixture",label:"Fixture",available:true}]}});
+  if(u.pathname.endsWith("/connect"))return route.fulfill({json:{id:"fixture",label:"Fixture",token:"fixture-token",database:"postgres"}});
+  if(u.pathname.endsWith("/overview"))return route.fulfill({json:{database:"postgres",readOnly:true}});
+  if(u.pathname.endsWith("/records"))return route.fulfill({json:{rows:[],hasMore:false}});
+  if(u.pathname.endsWith("/activity"))return route.fulfill({json:{active:true,startedAt:Date.now(),idleDeadline:Date.now()+120000,deadline:Date.now()+900000,tlsVerified:true,readOnlyVerified:true,usage:{queries:1,maxQueries:60,pending:0,started:1,completed:1,failed:0,cancelled:0,blocked:0,rows:0,bytes:0,durationMs:0,events:[]}}});
+  if(u.pathname.endsWith("/export-all")){exports++;expect(route.request().headers()["x-explorer-intent"]).toBe("association-export-all");return route.fulfill({headers:{"Content-Type":"text/csv","X-Export-Count":"725"},body:"Azienda,Unita,JobTitle\r\n"});}
+  return route.fulfill({json:{closed:true}});
+ });
+ await page.goto("/#tab=databases");
+ await page.getByRole("button",{name:"Fixture Available"}).click();
+ await page.getByRole("button",{name:"Connect",exact:true}).click();
+ const button=page.getByRole("button",{name:"Download all CSV"});
+ await expect(button).toBeDisabled();expect(exports).toBe(0);
+ await page.getByRole("checkbox",{name:/I am authorized to save/}).check();
+ const download=page.waitForEvent("download");await button.click();
+ expect((await download).suggestedFilename()).toBe("associations-fixture.csv");
+ await expect(page.getByText("725 associations exported · complete traversal")).toBeVisible();expect(exports).toBe(1);
+});

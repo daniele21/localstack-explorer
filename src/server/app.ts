@@ -49,6 +49,15 @@ export function createApp(config: Config, clients = createClients(config), provi
     const result=provider.browser(id,token).exportAssociations(id);
     res.json({count:result.count,partial:true});
   });
+  api.get("/db/export-all",async(req,res)=>{
+    const id=param(req,"profile")!,token=param(req,"session")!;
+    if(req.get("x-explorer-intent")!=="association-export-all")throw new BadRequest("Explicit full export required");
+    const controller=new AbortController();res.once("close",()=>{if(!res.writableEnded)controller.abort();});
+    const result=await provider.browser(id,token).exportAllAssociations(id,controller.signal);
+    if(controller.signal.aborted)return;
+    res.set({"Content-Type":"text/csv; charset=utf-8","Content-Disposition":"attachment; filename=associations-"+id+".csv","X-Export-Count":String(result.count)});
+    res.send(result.csv);
+  });
   api.get("/db/export",async(req,res)=>{
     const id=param(req,"profile")!,token=param(req,"session")!;
     if(req.get("x-explorer-intent")!=="association-export")throw new BadRequest("Explicit export required");

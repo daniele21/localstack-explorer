@@ -3,7 +3,7 @@ import {api} from "./api";
 import {useResource} from "./useResource";
 import type {ActivityEvent} from "../server/read-activity";
 type Snapshot={active:false}|{active:true;startedAt:number;idleDeadline:number;deadline:number;tlsVerified:boolean;readOnlyVerified:boolean;authMode?:"reader"|"application-readonly";usage:{queries:number;maxQueries:number;pending:number;cacheHits:number;coalesced:number;cacheEntries:number;cacheBytes:number;started:number;completed:number;failed:number;cancelled:number;blocked:number;rows:number;bytes:number;durationMs:number;events:ActivityEvent[]}};
-const names:Record<ActivityEvent["operation"],string>={"overview":"Connection metadata","associations-page":"Associations · page","job-titles-page":"Job titles · page","units-page":"Units · page","job-title-detail":"Job title · detail","unit-detail":"Unit · detail"};
+const names:Record<ActivityEvent["operation"],string>={"overview":"Connection metadata","associations-export":"Associations · full export","associations-page":"Associations · page","job-titles-page":"Job titles · page","units-page":"Units · page","job-title-detail":"Job title · detail","unit-detail":"Unit · detail"};
 const duration=(ms:number)=>ms<1000?ms+" ms":(ms/1000).toFixed(1)+" s";
 const bytes=(n:number)=>n<1024?n+" B":(n/1024).toFixed(1)+" KiB";
 const remaining=(ms:number)=>{const s=Math.max(0,Math.ceil(ms/1000));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");};
