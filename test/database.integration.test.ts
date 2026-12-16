@@ -65,3 +65,35 @@ test("organization index reads real disposable fixture and reuses association ex
   assert.equal((await db.organizationPage("demo-b","job-titles")).rows[0].name,"Software Engineer");
  }finally{await db.shutdown();}
 });
+
+test("Skill Engine real PostgreSQL catalog, newest runs, JSON details and tenant isolation",{skip:process.env.EXPLORER_DB_INTEGRATION!=="1",timeout:60000},async()=>{
+ const {parseProfile}=await import("../src/server/database");
+ const profile=parseProfile({id:"skill-engine-local",kind:"skill-engine",label:"Skill Engine fixture",url:"postgresql://explorer_reader:fixture-reader@127.0.0.1:55432/talentware_skill_engine_local?sslmode=disable"});
+ const db=createDatabaseBrowser([...readProfiles(),profile]);
+ const id=profile.id,schema="skill_engine_execution",table="generation_run";
+ const catalog=await db.skillCatalog(id);
+ assert.equal(catalog.readOnly,true);
+ assert.equal(catalog.database,"talentware_skill_engine_local");
+ assert.deepEqual(catalog.tables.map(t=>t.name),["generation_run","no_pk","artifact"]);
+ assert.deepEqual(catalog.tables[0].primaryKey,["id"]);
+ const first=await db.skillPage(id,schema,table,"0");
+ assert.equal(first.rows.length,20);
+ assert.equal(first.hasMore,true);
+ assert.equal(first.rows[0].cells[first.columns.indexOf("status")],"PAUSED");
+ const last=await db.skillPage(id,schema,table,"1");
+ assert.equal(last.rows.length,5);
+ assert.equal(last.hasMore,false);
+ const detail=await db.skillDetail(id,schema,table,"0","0",first.rows[0].fingerprint);
+ assert.equal(detail.truncated,false);
+ assert.equal(JSON.parse(detail.text).payload.step,"W3b");
+ assert.equal(JSON.parse(detail.text).parent_run_id,24);
+ const artifacts=await db.skillPage(id,"skill_engine_storage","artifact","0");
+ const large=await db.skillDetail(id,"skill_engine_storage","artifact","0","1",artifacts.rows[1].fingerprint);
+ assert.equal(large.truncated,true);
+ assert.equal(large.text.length,200000);
+ assert.equal((await db.skillPage(id,schema,"no_pk","0")).rows.length,1);
+ await assert.rejects(db.skillDetail(id,schema,table,"0","1",first.rows[0].fingerprint),/Record changed/);
+ await assert.rejects(db.skillPage(id,"pg_catalog","pg_authid","0"),/not available/);
+ await assert.rejects(db.skillPage(id,schema,"no_permission","0"),/not available/);
+ await assert.rejects(db.skillCatalog("demo-a"),/Explicit local/);
+});

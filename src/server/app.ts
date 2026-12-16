@@ -72,6 +72,14 @@ export function createApp(config: Config, clients = createClients(config), provi
     res.send(result.csv);
   });
   api.get("/db/activity",async(req,res)=>{res.json(provider.activity(param(req,"profile")!,param(req,"session")!));});
+  // These routes never resolve a managed session or arbitrary connection URL.
+  function localSkillProfile(req:Request){
+    if(param(req,"session",false)!==undefined)throw new BadRequest("Managed sessions cannot browse local Skill Engine tables");
+    return param(req,"profile")!;
+  }
+  api.get("/db/skill-catalog",async(req,res)=>{res.json(await db.skillCatalog(localSkillProfile(req)));});
+  api.get("/db/skill-page",async(req,res)=>{res.json(await db.skillPage(localSkillProfile(req),param(req,"schema")!,param(req,"table")!,param(req,"page",false)??"0"));});
+  api.get("/db/skill-detail",async(req,res)=>{res.json(await db.skillDetail(localSkillProfile(req),param(req,"schema")!,param(req,"table")!,param(req,"page")!,param(req,"index")!,param(req,"fingerprint")!));});
   api.get("/db/overview",async(req,res)=>{res.json(await database(req).overview(param(req,"profile")!));});
   api.get("/db/records",async(req,res)=>{res.json(await database(req).records(param(req,"profile")!,dataset(param(req,"dataset")!),param(req,"search",false)??"",param(req,"page",false)??"0"));});
   api.get("/db/detail",async(req,res)=>{res.json(await database(req).detail(param(req,"profile")!,dataset(param(req,"dataset")!),param(req,"id")!));});

@@ -224,7 +224,7 @@ The integration suite includes duplicate queue names in different regions, check
 
 LocalStack and database workspaces are independent. Remote providers are opt-in, use an approved read-only database role, and must not automatically modify infrastructure permissions. The core only accepts loopback database URLs and does not discover cloud credentials itself.
 
-The Databases tab connects to explicitly configured local PostgreSQL connections and supports the Talentware job-title and organizational-unit tables. No database is queried until Connect is clicked. It lists active job titles, units, timestamps and explicit associations in both directions. It does not expose arbitrary SQL, employee records, writes, or remote credential discovery.
+The Databases tab connects to explicitly configured local PostgreSQL connections and supports the Talentware job-title and organizational-unit tables. No database is queried until Connect is clicked. It lists active job titles, units, timestamps and explicit associations in both directions. Ordinary tenant profiles do not expose arbitrary SQL, employee records, writes, or remote credential discovery. The explicitly configured local Skill Engine profile below uses a separate table browser.
 
 Install a PostgreSQL client (`psql`) if it is not already on PATH (macOS: `brew install libpq`, then `export PATH="$(brew --prefix libpq)/bin:$PATH"`). No extra Node dependencies are required. Start the server with a local connection:
 
@@ -238,6 +238,16 @@ bash scripts/start.sh
 For several connections, set EXPLORER_DATABASES_JSON to an array of objects with `id`, `label` and `url` fields. Only loopback URLs are accepted; for remote tenants, open your approved local database tunnel separately and use its forwarded port and correct database name. Use `?sslmode=require` for a TLS-enabled forwarded database connection. Prefer a dedicated database role granted SELECT only on the required tables. Credentials are not sent to the browser or written by Explorer; environment variables remain accessible to suitably privileged local processes. Do not commit credentials, expose the application through a tunnel, or connect without authorization. The server uses fixed SQL templates in explicit read-only transactions, bounded pages, and query timeouts. Profiles are static per server process and tenant labels are operator-provided; the app does not discover or authenticate cloud tenants automatically.
 
 For a single tenant, `bash scripts/connect-db.sh` prompts for the tenant label, forwarded port, database name, user and password (hidden input), then starts Explorer. The tunnel must already be active. It does not retrieve or save credentials. The optional database CI job uses two disposable synthetic PostgreSQL databases and verifies the tenant switch and linked records. No production data is used.
+
+### Local Skill Engine database
+
+The Talentware Workforce launcher can register a static local profile with `id: "skill-engine-local"`, `kind: "skill-engine"` and the loopback database `talentware_skill_engine_local` (`sslmode=disable` for the local development connection). The profile's URL and credentials stay on the server. No database or credentials are provisioned by InfraLens and no other PostgreSQL databases are scanned.
+
+Under **Databases → Local databases → Skill Engine · Local PostgreSQL → Connect**, InfraLens discovers readable user tables in that database, groups them by schema, and opens `generation_run` when available. Choose a table for paginated row previews (20 per page), column definitions and record JSON inspection with explicit S3 reference links. Timestamped tables are ordered newest first, followed by their primary key; tables without a primary key use physical tie-breakers. Pages may shift as runs are written: refresh to see new records. A changed record fingerprint prevents the detail view from silently opening the wrong row. Large records are explicitly truncated to 200,000 characters in the detail view.
+
+This uses the existing local `psql` connection, read-only transactions, timeouts and response size bounds. Only catalog-listed base/partitioned tables with SELECT privilege are browsable; system schemas, views and foreign tables are excluded. There is no arbitrary SQL input. The generic endpoints reject managed session tokens and ordinary profiles; the tenant query policy remains unchanged. Read-only transactions do not make a privileged local development identity equivalent to a dedicated least-privilege reader.
+
+If upgrading an already running InfraLens, stop the old process and relaunch through the Workforce launcher so that the new profile is loaded. Direct standalone starts need the same explicitly configured profile in `EXPLORER_DATABASES_JSON`. Do not put database credentials in source control.
 
 ### Organization-managed tenant catalog
 
