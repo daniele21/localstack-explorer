@@ -1,3 +1,4 @@
+import { SKILL_ENGINE_PROFILE,SKILL_ENGINE_DATABASE,SKILL_PAGE_SIZE,SKILL_MAX_PAGE,skillCatalogSQL,findSkillTable,skillPageSQL,skillDetailSQL,skillPreviewColumns,type SkillTable } from "./skill-engine";
 import { execFile } from "node:child_process";
 import {collectAssociations,associationsCSV,checkedExportPage,EXPORT_PAGE,EXPORT_MAX_ROWS,EXPORT_MAX_BYTES,type Association} from "./association-export";
 import {createReadActivity,countResultRows,type ReadOperation} from "./read-activity";
@@ -9,22 +10,23 @@ import { join } from "node:path";
 const exec=promisify(execFile);
 const PAGE=50;
 export type Dataset="job-titles"|"units";
-type Profile={id:string;label:string;port:number;database:string;user:string;password:string;sslmode:"prefer"|"require"|"disable"|"verify-full";tlsHost?:string;tlsCA?:string};
+type Profile={kind?:"skill-engine";id:string;label:string;port:number;database:string;user:string;password:string;sslmode:"prefer"|"require"|"disable"|"verify-full";tlsHost?:string;tlsCA?:string};
 export function parseProfile(value:unknown):Profile {
  if(!value||typeof value!=="object")throw Error("Invalid database profile");
- const {id,label,url}=value as Record<string,unknown>;
+ const {id,label,url,kind}=value as Record<string,unknown>;
  if(typeof id!=="string"||! /^[a-zA-Z0-9_-]{1,60}$/.test(id)||typeof label!=="string"||!label.trim()||label.length>100||typeof url!=="string")throw Error("Invalid database profile");
  let u:URL;try{u=new URL(url)}catch{throw Error("Invalid PostgreSQL connection URL");}
  if(!["postgres:","postgresql:"].includes(u.protocol)||!["localhost","127.0.0.1"].includes(u.hostname)||u.hash)throw Error("Database profiles must use a PostgreSQL loopback endpoint or local tunnel");
  const port=Number(u.port||5432);let database:string,user:string,password:string;try{database=decodeURIComponent(u.pathname.slice(1));user=decodeURIComponent(u.username);password=decodeURIComponent(u.password)}catch{throw Error("Invalid database URL encoding");}
  const sslmode=u.searchParams.get("sslmode")??"prefer";
  if(!Number.isInteger(port)||port<1||port>65535||! /^[a-zA-Z0-9_.-]+$/.test(database)||! /^[a-zA-Z0-9_.-]+$/.test(user)||!["prefer","require","disable"].includes(sslmode)||[...u.searchParams.keys()].some(k=>k!=="sslmode")||u.searchParams.getAll("sslmode").length>1)throw Error("Invalid database connection settings");
- return {id,label,port,database,user,password,sslmode:sslmode as Profile["sslmode"]};
+ if(kind!==undefined&&(kind!=="skill-engine"||id!==SKILL_ENGINE_PROFILE||database!==SKILL_ENGINE_DATABASE||sslmode!=="disable"))throw Error("Invalid local Skill Engine profile");
+ return {id,label,port,database,user,password,sslmode:sslmode as Profile["sslmode"],...(kind==="skill-engine"?{kind}: {})};
 }
 // Managed provider protocol v2: the transport URL is still loopback only.
 export function verifiedManagedProfile(value:unknown,tlsHost:unknown,ca=process.env.EXPLORER_RDS_CA??join(homedir(),".config","infralens","rds-ca.pem")):Profile{
  const p=parseProfile(value);
- if(p.sslmode!=="require"||typeof tlsHost!=="string"||tlsHost.length>253||! /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+rds\.amazonaws\.com$/i.test(tlsHost))throw Error("Managed provider must supply an approved RDS TLS hostname.");
+ if(p.kind||p.sslmode!=="require"||typeof tlsHost!=="string"||tlsHost.length>253||! /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+rds\.amazonaws\.com$/i.test(tlsHost))throw Error("Managed provider must supply an approved RDS TLS hostname.");
  if(!isAbsolute(ca))throw Error("RDS CA path must be absolute.");
  try{const st=statSync(ca);if(!st.isFile()||st.size===0)throw Error();}catch{throw Error("RDS CA bundle missing. Install the approved CA before connecting.");}
  return {...p,sslmode:"verify-full",tlsHost,tlsCA:ca};
@@ -202,7 +204,31 @@ export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env
    return result;
   }finally{exporting=false;}
  }
+ function requireSkillProfile(id:string){
+  if(strict||!profiles.some(p=>p.id===id&&p.kind==="skill-engine"))throw Error("Explicit local Skill Engine profile required");
+ }
+ async function skillCatalog(id:string){
+  requireSkillProfile(id);
+  const result=await run(id,skillCatalogSQL);
+  if(result.database!==SKILL_ENGINE_DATABASE||result.readOnly!==true||!Array.isArray(result.tables))throw Error("Invalid local Skill Engine catalog");
+  return result as {database:string;readOnly:boolean;tables:SkillTable[]};
+ }
+ async function skillTable(id:string,schema:string,table:string){
+  return findSkillTable((await skillCatalog(id)).tables,schema,table);
+ }
  return {
+  skillCatalog,
+  skillPage:async(id:string,schema:string,name:string,page:string)=>{
+   const table=await skillTable(id,schema,name);
+   const result=await run(id,skillPageSQL(table,page));
+   return {columns:skillPreviewColumns(table),rows:result.rows.slice(0,SKILL_PAGE_SIZE),hasMore:result.rows.length>SKILL_PAGE_SIZE&&Number(page)<SKILL_MAX_PAGE};
+  },
+  skillDetail:async(id:string,schema:string,name:string,page:string,index:string,fingerprint:string)=>{
+   const table=await skillTable(id,schema,name);
+   const result=await run(id,skillDetailSQL(table,page,index,fingerprint));
+   if(!result.record)throw Error("Record changed or is no longer available. Refresh the table.");
+   return result.record;
+  },
   exportAllAssociations,
   organizationPage:async(id:string,kind:string,after?:string,afterJob?:string)=>{
    if(!strict||controller.signal.aborted)throw Error("Active managed session required.");
@@ -218,7 +244,7 @@ export function createDatabaseBrowser(profiles=readProfiles(),binary=process.env
    const batch=rows.slice(0,EXPORT_PAGE),last=batch.at(-1);
    return {rows:batch,hasMore:rows.length>EXPORT_PAGE,...(last?{next:kind==="associations"?{after:String(last.unitId),afterJob:String(last.jobId)}:{after:String(last.id)}}:{})};
   },
-  profiles:()=>profiles.map(({id,label,port,database,sslmode})=>({id,label,port,database,sslmode})),
+  profiles:()=>profiles.map(({id,label,port,database,sslmode,kind})=>({id,label,port,database,sslmode,...(kind?{kind}:{})})),
   overview:(id:string)=>guarded(id,strict?managedOverviewSQL:overviewSQL,"overview"),
   records:async(id:string,kind:Dataset,query:string,page:string)=>{const result=await guarded(id,strict?managedRecordsSQL(kind,query,page):recordsSQL(kind,query,page),kind==="job-titles"?"job-titles-page":"units-page");return strict?{rows:result.rows.slice(0,PAGE),hasMore:result.rows.length>PAGE&&Number(page)<MANAGED_MAX_PAGE}:result;},
   detail:async(id:string,kind:Dataset,record:string)=>{const result=await guarded(id,strict?managedDetailSQL(kind,record):detailSQL(kind,record),kind==="job-titles"?"job-title-detail":"unit-detail");return strict?{...result,relatedMore:result.related.length>PAGE,related:result.related.slice(0,PAGE),childrenMore:(result.children?.length??0)>PAGE,children:result.children?.slice(0,PAGE)}:result;},

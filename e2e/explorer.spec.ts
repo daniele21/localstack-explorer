@@ -321,3 +321,48 @@ test("organization explorer loads explicitly, shows hierarchy and cross-unit rel
  expect(indexReads).toBe(3);
  await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test("Skill Engine local schema browsing, JSON inspection and switching back to a tenant",async({page})=>{
+ const requests:string[]=[];
+ const fingerprint="a".repeat(32);
+ const profiles=[{id:"skill-engine-local",label:"Skill Engine · Local PostgreSQL",kind:"skill-engine",port:5433,database:"talentware_skill_engine_local"},{id:"demo",label:"Demo tenant",port:5432,database:"demo"}];
+ const tables=[{schema:"skill_engine_execution",name:"generation_run",columns:[{name:"id",type:"uuid"},{name:"status",type:"text"},{name:"payload",type:"jsonb"}],primaryKey:["id"]},{schema:"skill_engine_storage",name:"artifact",columns:[{name:"id",type:"uuid"}],primaryKey:["id"]}];
+ await page.route("**/api/db/**",async route=>{
+  const u=new URL(route.request().url()),id=u.searchParams.get("profile"),path=u.pathname;
+  if(path.endsWith("/catalog"))return route.fulfill({json:{enabled:true,tenants:[]}});
+  if(path.endsWith("/profiles"))return route.fulfill({json:profiles});
+  requests.push(path+":"+id);
+  if(path.endsWith("/skill-catalog"))return route.fulfill({json:{database:profiles[0].database,readOnly:true,tables}});
+  if(path.endsWith("/skill-page"))return route.fulfill({json:{columns:["id","status"],rows:[{fingerprint,cells:[u.searchParams.get("page")==="1"?"run-previous":"run-latest","PAUSED"]}],hasMore:u.searchParams.get("page")==="0"}});
+  if(path.endsWith("/skill-detail"))return route.fulfill({json:{text:'{"id":"run-latest","payload":{"step":"W3b","s3_uri":"s3://fixture-bucket/runs/example.json"}}',truncated:false}});
+  if(path.endsWith("/overview"))return route.fulfill({json:{database:"demo",readOnly:true,jobTitles:1,units:1}});
+  if(path.endsWith("/records"))return route.fulfill({json:{total:1,rows:[{id:1,name:"Tenant record"}]}});
+  return route.fulfill({status:404,json:{error:"Unknown route"}});
+ });
+ await page.goto("/#tab=databases");
+ await expect(page.getByRole("combobox",{name:"Tenant"})).toHaveValue("skill-engine-local");
+ expect(requests).toEqual([]);
+ await page.getByRole("button",{name:"Connect",exact:true}).click();
+ await expect(page.getByRole("combobox",{name:"Skill Engine table"})).toHaveValue("skill_engine_execution.generation_run");
+ await expect(page.getByText("PAUSED",{exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"View #1",exact:true}).click();
+ await expect(page.locator("pre.payload")).toContainText("W3b");
+ await expect(page.getByRole("link",{name:"s3://fixture-bucket/runs/example.json"})).toHaveAttribute("href",/#tab=s3&bucket=fixture-bucket/);
+ await page.getByRole("button",{name:"Tree",exact:true}).click();
+ await expect(page.locator(".json-tree")).toContainText("payload");
+ await page.getByRole("button",{name:"Next",exact:true}).click();
+ await expect(page.getByText("run-previous",{exact:true})).toBeVisible();
+ await expect(page.getByRole("region",{name:"Skill Engine record details"})).toHaveCount(0);
+ await page.getByRole("combobox",{name:"Skill Engine table"}).selectOption("skill_engine_storage.artifact");
+ await expect(page.getByRole("heading",{name:"artifact",exact:true})).toBeVisible();
+ await expect(page.getByText("run-latest",{exact:true})).toBeVisible();
+ expect(requests.filter(r=>r.endsWith(":skill-engine-local")).every(r=>r.includes("/skill-"))).toBe(true);
+ await page.setViewportSize({width:390,height:844});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+ await page.getByRole("button",{name:"Switch tenant"}).click();
+ await page.getByRole("combobox",{name:"Tenant"}).selectOption("demo");
+ await page.getByRole("button",{name:"Confirm switch"}).click();
+ await expect(page.getByRole("button",{name:"Tenant record"})).toBeVisible();
+ await expect(page.getByRole("combobox",{name:"Skill Engine table"})).toHaveCount(0);
+ expect(requests.filter(r=>r.endsWith(":demo")).every(r=>!r.includes("/skill-"))).toBe(true);
+});

@@ -111,8 +111,10 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE explorer_reader LOGIN PASSWORD 'fixture-reader'"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE explorer_a"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE explorer_b"
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE talentware_skill_engine_local"
           psql -X -v ON_ERROR_STOP=1 -d explorer_a -v role_name='Data Scientist' -f test/postgres-fixture.sql
           psql -X -v ON_ERROR_STOP=1 -d explorer_b -v role_name='Software Engineer' -f test/postgres-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -d talentware_skill_engine_local -f test/skill-engine-fixture.sql
       - name: Database integration
         env:
           EXPLORER_DB_INTEGRATION: "1"
